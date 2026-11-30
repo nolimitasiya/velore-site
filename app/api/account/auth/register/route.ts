@@ -5,6 +5,7 @@ import {
 
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
+import { claimWaitlistInvitation } from "@/lib/waitlist/claimInvitation";
 
 import {
   validatePassword,
@@ -48,7 +49,23 @@ export async function POST(
       lastName,
       dateOfBirth,
       marketingConsent: requestedMarketingConsent,
+      invitationToken,
     } = await req.json();
+
+    if (
+      invitationToken !== undefined &&
+      (
+        typeof invitationToken !== "string" ||
+        !/^[a-f0-9]{64}$/.test(invitationToken)
+      )
+    ) {
+      return NextResponse.json(
+        {
+          error: "This invitation is invalid or unavailable.",
+        },
+        { status: 400 }
+      );
+    }
 
     /*
      * Required fields
@@ -296,6 +313,14 @@ if (!passwordValidation.ok) {
           },
         });
 
+        if (invitationToken !== undefined) {
+          await claimWaitlistInvitation(tx, {
+            token: invitationToken,
+            email: createdShopper.email,
+            shopperId: createdShopper.id,
+          });
+        }
+
         return createdShopper;
       });
 
@@ -371,6 +396,18 @@ setShopperSessionCookie(
 
     return res;
   } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === "WAITLIST_INVITATION_INVALID"
+    ) {
+      return NextResponse.json(
+        {
+          error: "This invitation is invalid or unavailable.",
+        },
+        { status: 400 }
+      );
+    }
+
     console.error(
       "[shopper-register]",
       error

@@ -110,7 +110,7 @@ export function NewsletterModal() {
 
         {done ? (
           <div className="mt-4 rounded-xl bg-black/5 p-3 text-sm">
-            You're subscribed 💌
+            Check your inbox for a confirmation email, if needed 💌
           </div>
         ) : (
           <>

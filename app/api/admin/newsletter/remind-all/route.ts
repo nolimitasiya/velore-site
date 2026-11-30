@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { sendNewsletterConfirmEmail } from "@/lib/resend/templates/marketing/newsletterConfirm";
 import { withAdminAuth } from "@/lib/auth/withAdminAuth";
 import { getSiteBaseUrl } from "@/lib/config/siteUrl";
+import { canSendNewsletterReminder } from "@/lib/marketing/newsletterReminderConsent";
 
 export const runtime = "nodejs";
 
@@ -20,7 +21,7 @@ export const POST = withAdminAuth(async function POST() {
   // pull all pending (you can cap if you want)
   const pending = await prisma.newsletterSubscriber.findMany({
     where: { status: "pending" },
-    select: { email: true, confirmToken: true, unsubscribeToken: true },
+    select: { id: true, email: true, confirmToken: true, unsubscribeToken: true },
   });
 
   let sent = 0;
@@ -29,6 +30,10 @@ export const POST = withAdminAuth(async function POST() {
   for (const s of pending) {
     try {
       if (!s.confirmToken || !s.unsubscribeToken) {
+        failed++;
+        continue;
+      }
+      if (!(await canSendNewsletterReminder({ id: s.id, email: s.email, confirmToken: s.confirmToken, unsubscribeToken: s.unsubscribeToken }))) {
         failed++;
         continue;
       }

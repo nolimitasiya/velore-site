@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
+import CookieSettings from "@/components/CookieSettings";
 
 type JoinMode = null | "shopper";
 type SubmitStatus = "idle" | "loading" | "done" | "error";
@@ -434,7 +435,8 @@ export default function Gate() {
             </a>
           </div>
         </div>
-      </footer>
+              <div className="mt-5 text-center"><CookieSettings /></div>
+</footer>
     </main>
   );
 }

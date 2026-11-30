@@ -8,6 +8,7 @@ import {
 } from "next/font/google";
 
 import localFont from "next/font/local";
+import AnalyticsLaunchEligibilityController from "@/components/analytics/AnalyticsLaunchEligibilityController";
 import AnalyticsSessionBootstrap from "@/components/analytics/AnalyticsSessionBootstrap";
 
 const heading = Abril_Fatface({
@@ -94,6 +95,7 @@ export default function RootLayout({
       className={`${heading.variable} ${body.variable} ${display.variable} ${script.variable} ${celandine.variable}`}
     >
       <body className="min-h-screen w-full bg-white font-body text-black">
+          <AnalyticsLaunchEligibilityController />
           <AnalyticsSessionBootstrap />
             {children}
       </body>

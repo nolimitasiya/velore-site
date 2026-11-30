@@ -1,3 +1,5 @@
+import { NEWSLETTER_WELCOME_EVENT_TAG, newsletterWelcomeEventTagValue } from "./newsletterWelcomeEventTag";
+
 export type NewsletterWelcomeExpectedEvidence = {
   eventKey: string;
   recipient: string;
@@ -38,7 +40,7 @@ export type NewsletterWelcomeEvidenceVerification =
         | "AMBIGUOUS_EVENT_IDENTITY";
     };
 
-const EVENT_TAG_NAME = "veilora_newsletter_event";
+
 
 function normaliseEmail(value: string): string {
   return value.trim().toLowerCase();
@@ -112,7 +114,7 @@ export function verifyNewsletterWelcomeProviderEvidence(
   }
 
   const identityTags = (provider.tags ?? []).filter(
-    (tag) => tag.name === EVENT_TAG_NAME
+    (tag) => tag.name === NEWSLETTER_WELCOME_EVENT_TAG
   );
 
   if (identityTags.length === 0) {
@@ -129,7 +131,9 @@ export function verifyNewsletterWelcomeProviderEvidence(
     };
   }
 
-  if (identityTags[0].value !== expected.eventKey) {
+  // Keep exact historical raw-key matches compatible; new sends use a digest.
+  if (identityTags[0].value !== expected.eventKey &&
+      identityTags[0].value !== newsletterWelcomeEventTagValue(expected.eventKey)) {
     return {
       outcome: "MISMATCH",
       reason: "EVENT_IDENTITY_MISMATCH",

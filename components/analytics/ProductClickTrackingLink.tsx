@@ -1,5 +1,7 @@
 "use client";
 
+import { isClientOptionalAnalyticsAuthorized } from "@/lib/analytics/clientAnalyticsAuthorization";
+
 export default function ProductClickTrackingLink({
   href,
   productId,
@@ -22,7 +24,13 @@ export default function ProductClickTrackingLink({
       rel="noreferrer"
       className={className}
       onClick={() => {
-        if (typeof window === "undefined" || !window.gtag) return;
+        if (
+          typeof window === "undefined" ||
+          !isClientOptionalAnalyticsAuthorized() ||
+          typeof window.gtag !== "function"
+        ) {
+          return;
+        }
 
         window.gtag("event", "product_click", {
           product_id: productId,

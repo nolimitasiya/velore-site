@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => ({
   createNewsletterSubscription: vi.fn(),
+  getAuthenticatedShopper: vi.fn(),
   sendNewsletterConfirmEmail: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
+
+vi.mock("@/lib/auth/ShopperSession", () => ({
+  getAuthenticatedShopper: mocks.getAuthenticatedShopper,
+}));
 
 vi.mock("@/lib/marketing/createNewsletterSubscription", () => ({
   createNewsletterSubscription: mocks.createNewsletterSubscription,
@@ -29,15 +35,15 @@ const pendingResult = {
   subscriptionGeneration: 0,
 };
 
-function request(body: unknown): Request {
-  return new Request("https://www.veiloraclub.com/api/newsletter/subscribe", {
+function request(body: unknown): NextRequest {
+  return new NextRequest("https://www.veiloraclub.com/api/newsletter/subscribe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 }
 
-function validRequest(): Request {
+function validRequest(): NextRequest {
   return request({
     email: "SHOPPER@EXAMPLE.COM",
     source: "launch",
@@ -65,6 +71,7 @@ function expectNoMutationOrEmail() {
 describe("Newsletter subscribe route canonical URL safety", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.getAuthenticatedShopper.mockResolvedValue(null);
 
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://www.veiloraclub.com");
@@ -89,6 +96,39 @@ describe("Newsletter subscribe route canonical URL safety", () => {
     vi.restoreAllMocks();
   });
 
+  it("associates an authenticated shopper with their own newsletter request", async () => {
+    mocks.getAuthenticatedShopper.mockResolvedValue({
+      id: "verified-shopper-id",
+      email: "shopper@example.com",
+    });
+
+    const response = await POST(validRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.createNewsletterSubscription).toHaveBeenCalledWith({
+      email: "SHOPPER@EXAMPLE.COM",
+      source: "launch",
+      tags: ["waitlist"],
+      authenticatedShopperId: "verified-shopper-id",
+    });
+  });
+
+  it("does not claim ownership when an authenticated shopper submits another email", async () => {
+    mocks.getAuthenticatedShopper.mockResolvedValue({
+      id: "verified-shopper-id",
+      email: "different@example.com",
+    });
+
+    const response = await POST(validRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.createNewsletterSubscription).toHaveBeenCalledWith({
+      email: "SHOPPER@EXAMPLE.COM",
+      source: "launch",
+      tags: ["waitlist"],
+      authenticatedShopperId: undefined,
+    });
+  });
   it("creates a pending subscriber with valid configuration", async () => {
     const response = await POST(validRequest());
 

@@ -3,6 +3,8 @@ export const revalidate = 0;
 
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { redirect } from "next/navigation";
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import SiteShell from "@/components/SiteShell";
 import countries from "world-countries";
 import BrandFilters from "@/components/BrandFilters";
@@ -76,6 +78,11 @@ export default async function BrandsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const access = await resolveLaunchAccess();
+
+  if (!access.allowed) {
+    redirect("/?locked=1");
+  }
   const sp = await searchParams;
 
   const selectedLetterRaw = String(

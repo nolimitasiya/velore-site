@@ -1,6 +1,7 @@
 import "server-only";
 
 import type {
+  Prisma,
   PrismaClient,
   ShopperMarketingProviderOperationType,
 } from "@prisma/client";
@@ -140,5 +141,67 @@ export async function classifyShopperMarketingProviderOperation(
       },
     });
 
+  return result.count === 1;
+}
+
+/**
+ * Retire only a new-address reset proven not to have dispatched provider work.
+ * SUPERSEDED is a terminal local audit state, not provider completion.
+ * Explicit ID only; never bulk-release uncertain provider operations.
+ */
+export async function retireUnsentNewAddressReset(
+  db: TransitionDatabase,
+  operationId: string,
+  claimToken?: string
+): Promise<boolean> {
+  if (!operationId.trim() || (claimToken !== undefined && !claimToken.trim())) {
+    throw new Error("Valid operation ID and claim token are required.");
+  }
+
+  const eligibility: Prisma.ShopperMarketingConsentSyncWhereInput =
+    claimToken === undefined
+      ? {
+          claimToken: null,
+          claimedAt: null,
+          OR: [
+            { status: "PENDING", attemptCount: 0, lastError: null },
+            {
+              status: "UNKNOWN",
+              attemptCount: 1,
+              // This exact prior worker branch returned before provider reads
+              // or mutations. An absent job ID alone is never sufficient.
+              lastError: "Address ownership review: NEW_ADDRESS_RESET_REVIEW_REQUIRED",
+            },
+          ],
+        }
+      : {
+          status: "PROCESSING",
+          claimToken,
+          claimedAt: { not: null },
+          attemptCount: 1,
+          lastError: null,
+        };
+
+  const result = await db.shopperMarketingConsentSync.updateMany({
+    where: {
+      ...eligibility,
+      id: operationId,
+      reason: "EMAIL_CHANGE_NEW_ADDRESS",
+      desiredConsent: false,
+      providerOperationType: null,
+      providerJobId: null,
+      submittedAt: null,
+      lastCheckedAt: null,
+      reconciledAt: null,
+      appliedAt: null,
+    },
+    data: {
+      status: "SUPERSEDED",
+      claimToken: null,
+      claimedAt: null,
+      nextAttemptAt: null,
+      lastError: "Local new-address consent reset; no provider request authorised.",
+    },
+  });
   return result.count === 1;
 }

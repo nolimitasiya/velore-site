@@ -38,6 +38,7 @@ export async function processShopperMarketingReconciliation(
         email: true,
         consentVersion: true,
         desiredConsent: true,
+        reason: true,
         status: true,
         providerJobId: true,
         providerOperationType: true,
@@ -75,11 +76,102 @@ export async function processShopperMarketingReconciliation(
   const operationEmail = operation.email.trim().toLowerCase();
   const currentEmail = shopper.email.trim().toLowerCase();
 
-  if (
+  // An email-change reset is a local non-marketing decision, not evidence
+  // that the new mailbox's independently established provider consent is ours.
+  if (operation.reason === "EMAIL_CHANGE_NEW_ADDRESS") {
+    return { status: "UNRESOLVED", reason: "NEW_ADDRESS_RESET_REVIEW_REQUIRED" };
+  }
+
+  const historical = operation.reason === "EMAIL_CHANGE_OLD_ADDRESS";
+  const keepHistoricalUnresolved = async (reason: string): Promise<ReconciliationResult> => {
+    const result = await transitionShopperMarketingReconciliation(db, operation.id, {
+      decision: "UNKNOWN", reason,
+    });
+    return result.outcome === "UPDATED"
+      ? { status: "UNRESOLVED", reason }
+      : { status: "TRANSITION_CONFLICT" };
+  };
+
+  if (historical) {
+    // Read-only evidence gathering; never submit a provider mutation here.
+    // Old-address withdrawals are not superseded simply by newer consent
+    // at a different address. A return to the old address is a conflict.
+    if (!operationEmail || !currentEmail || operationEmail === currentEmail ||
+        operation.desiredConsent !== false ||
+        !Number.isSafeInteger(operation.consentVersion) || operation.consentVersion < 2 ||
+        !Number.isSafeInteger(shopper.marketingConsentVersion) ||
+        operation.consentVersion > shopper.marketingConsentVersion) {
+      return keepHistoricalUnresolved("HISTORICAL_IDENTITY_CONFLICT");
+    }
+    if (operation.providerOperationType !== "UNSUBSCRIBE" &&
+        operation.providerOperationType !== "REMOVE_FROM_SHOPPER_LIST") {
+      return keepHistoricalUnresolved("HISTORICAL_PROVIDER_OPERATION_UNCLASSIFIED");
+    }
+    const email = { equals: operationEmail, mode: "insensitive" as const };
+    try {
+      const [prior, pairedReset, otherOwners, otherHistory, newerHistory, newsletters, waitlists] =
+        await Promise.all([
+          db.shopperMarketingConsentSync.findFirst({
+            where: { shopperId: operation.shopperId, email,
+              consentVersion: { lt: operation.consentVersion } },
+            select: { providerJobId: true, consentVersion: true, reason: true,
+              desiredConsent: true, status: true, providerOperationType: true, appliedAt: true },
+            orderBy: [{ consentVersion: "desc" }, { createdAt: "desc" }],
+          }),
+          db.shopperMarketingConsentSync.count({ where: {
+            shopperId: operation.shopperId, consentVersion: operation.consentVersion,
+            reason: "EMAIL_CHANGE_NEW_ADDRESS", desiredConsent: false, NOT: { email },
+          } }),
+          db.shopper.count({ where: { email } }),
+          db.shopperMarketingConsentSync.count({ where: { email, shopperId: { not: operation.shopperId } } }),
+          db.shopperMarketingConsentSync.count({ where: {
+            email, shopperId: operation.shopperId, id: { not: operation.id },
+            consentVersion: { gte: operation.consentVersion },
+          } }),
+          db.newsletterSubscriber.count({ where: { email } }),
+          db.waitlistSubscriber.count({ where: { email } }),
+        ]);
+      if (!prior?.providerJobId?.trim() || prior.reason !== "ACCOUNT_OPT_IN" ||
+          prior.desiredConsent !== true || prior.status !== "APPLIED" ||
+          prior.providerOperationType !== "SUBSCRIBE" || !prior.appliedAt ||
+          prior.consentVersion < 1 || pairedReset !== 1) {
+        return keepHistoricalUnresolved("HISTORICAL_OWNERSHIP_UNVERIFIED");
+      }
+      if (otherOwners !== 0 || otherHistory !== 0 || newerHistory !== 0) {
+        return keepHistoricalUnresolved("HISTORICAL_IDENTITY_CONFLICT");
+      }
+      if (operation.providerOperationType === "UNSUBSCRIBE" && (newsletters > 0 || waitlists > 0)) {
+        return keepHistoricalUnresolved("HISTORICAL_SHARED_RECORD_REVIEW_REQUIRED");
+      }
+    } catch {
+      return keepHistoricalUnresolved("HISTORICAL_OWNERSHIP_LOOKUP_FAILED");
+    }
+
+    // Scoped removal does not prove suppression of an existing flow or
+    // preservation of independent provider consent. Do not report APPLIED.
+    if (operation.providerOperationType === "REMOVE_FROM_SHOPPER_LIST") {
+      let membership: "MEMBER" | "NOT_MEMBER" | "UNKNOWN" = "UNKNOWN";
+      try {
+        const profile = await readShopperMarketingConsentFromKlaviyo(operationEmail);
+        if (profile.profileId && profile.state !== "UNKNOWN") {
+          membership = await readShopperListMembershipFromKlaviyo(profile.profileId);
+        }
+      } catch {
+        membership = "UNKNOWN";
+      }
+      return keepHistoricalUnresolved(membership === "NOT_MEMBER"
+        ? "HISTORICAL_LIST_REMOVED_FLOW_SUPPRESSION_UNVERIFIED"
+        : membership === "MEMBER"
+          ? "HISTORICAL_LIST_MEMBERSHIP_REMAINS"
+          : "HISTORICAL_LIST_MEMBERSHIP_UNVERIFIED");
+    }
+  }
+
+  if (!historical && (
     operationEmail !== currentEmail ||
     operation.consentVersion !== shopper.marketingConsentVersion ||
     operation.desiredConsent !== shopper.marketingConsent
-  ) {
+  )) {
     const transition =
       await transitionShopperMarketingReconciliation(
         db,
@@ -169,7 +261,7 @@ export async function processShopperMarketingReconciliation(
   try {
     providerConsent =
       await readShopperMarketingConsentFromKlaviyo(
-        operation.email
+        historical ? operationEmail : operation.email
       );
   } catch {
     const transition =

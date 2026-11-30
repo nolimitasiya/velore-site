@@ -1,111 +1,370 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
-const COOKIE_KEY = "vc_cookie_consent";
-const PREFS_HANDLED_KEY = "vc_prefs_modal_handled";
-const NEWSLETTER_HANDLED_KEY = "vc_newsletter_modal_handled";
+import {
+  ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
+  hasClientLaunchAnalyticsEligibility,
+} from "@/lib/analytics/clientLaunchEligibility";
 
-function getCookie(name: string): string | null {
-  if (typeof document === "undefined") return null;
-  const match = document.cookie.match(new RegExp("(^| )" + name + "=([^;]+)"));
-  return match ? decodeURIComponent(match[2]) : null;
+import {
+  applyAnalyticsConsentPreference,
+  readAnalyticsConsentPreference,
+  type AnalyticsConsentPreference,
+} from "@/lib/analytics/clientConsentPreferences";
+
+import {
+  COOKIE_SETTINGS_CHANGED_EVENT,
+  isCookieSettingsOpen,
+} from "@/components/CookieSettings";
+
+import {
+  ANALYTICS_CONSENT_CHANGED_EVENT,
+} from "@/lib/analytics/clientConsent";
+
+const PREFS_HANDLED_KEY =
+  "vc_prefs_modal_handled";
+
+const NEWSLETTER_HANDLED_KEY =
+  "vc_newsletter_modal_handled";
+
+function subscribeToLaunchEligibility(
+  onStoreChange: () => void,
+): () => void {
+  window.addEventListener(
+    ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
+    onStoreChange,
+  );
+
+  return () => {
+    window.removeEventListener(
+      ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
+      onStoreChange,
+    );
+  };
 }
 
-function setCookie(name: string, value: string, days = 365) {
-  const expires = new Date(Date.now() + days * 864e5).toUTCString();
-  document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax`;
+function getServerLaunchEligibility(): boolean {
+  return false;
 }
 
 export default function CookieBanner() {
-  const [visible, setVisible] = useState(false);
-  const [prefsHandled, setPrefsHandled] = useState(false);
-  const [newsletterHandled, setNewsletterHandled] = useState(false);
+  const launchEligible = useSyncExternalStore(
+    subscribeToLaunchEligibility,
+    hasClientLaunchAnalyticsEligibility,
+    getServerLaunchEligibility,
+  );
+
+  const settingsOpen = useSyncExternalStore(
+    (listener) => {
+      window.addEventListener(
+        COOKIE_SETTINGS_CHANGED_EVENT,
+        listener,
+      );
+
+      return () => {
+        window.removeEventListener(
+          COOKIE_SETTINGS_CHANGED_EVENT,
+          listener,
+        );
+      };
+    },
+    isCookieSettingsOpen,
+    () => false,
+  );
+
+  const savedPreference = useSyncExternalStore(
+    (listener) => {
+      window.addEventListener(
+        ANALYTICS_CONSENT_CHANGED_EVENT,
+        listener,
+      );
+
+      return () => {
+        window.removeEventListener(
+          ANALYTICS_CONSENT_CHANGED_EVENT,
+          listener,
+        );
+      };
+    },
+    readAnalyticsConsentPreference,
+    () => null,
+  );
+
+  const [visible, setVisible] =
+    useState(false);
+
+  const [prefsHandled, setPrefsHandled] =
+    useState(false);
+
+  const [
+    newsletterHandled,
+    setNewsletterHandled,
+  ] = useState(false);
+
+  const [pending, setPending] =
+    useState(false);
+
+  const [error, setError] =
+    useState<string | null>(null);
+
+  const pendingRef = useRef(false);
+  const mountedRef = useRef(false);
 
   useEffect(() => {
-    try {
-      setPrefsHandled(localStorage.getItem(PREFS_HANDLED_KEY) === "1");
-      setNewsletterHandled(localStorage.getItem(NEWSLETTER_HANDLED_KEY) === "1");
-    } catch {
-      setPrefsHandled(false);
-      setNewsletterHandled(false);
+    if (!launchEligible || settingsOpen || savedPreference !== null) {
+      setVisible(false);
     }
+  }, [launchEligible, settingsOpen, savedPreference]);
 
-    const onPrefsClosed = () => setPrefsHandled(true);
-    const onNewsletterClosed = () => setNewsletterHandled(true);
-
-    window.addEventListener("vc_preferences_modal_closed", onPrefsClosed);
-    window.addEventListener("vc_newsletter_modal_closed", onNewsletterClosed);
+  useEffect(() => {
+    mountedRef.current = true;
 
     return () => {
-      window.removeEventListener("vc_preferences_modal_closed", onPrefsClosed);
-      window.removeEventListener("vc_newsletter_modal_closed", onNewsletterClosed);
+      mountedRef.current = false;
     };
   }, []);
 
   useEffect(() => {
-    if (!prefsHandled || !newsletterHandled) return;
+    try {
+      setPrefsHandled(
+        localStorage.getItem(
+          PREFS_HANDLED_KEY,
+        ) === "1",
+      );
 
-    // Check real cookie first, fall back to localStorage for existing users
-    const cookieVal = getCookie(COOKIE_KEY);
-    if (cookieVal) return; // already consented via cookie
+      setNewsletterHandled(
+        localStorage.getItem(
+          NEWSLETTER_HANDLED_KEY,
+        ) === "1",
+      );
+    } catch {
+      /*
+       * Storage restrictions must not
+       * permanently prevent a consent choice.
+       */
+      setPrefsHandled(true);
+      setNewsletterHandled(true);
+    }
 
-    const stored = localStorage.getItem(COOKIE_KEY);
-    if (stored) {
-      // Migrate existing localStorage consent to a real cookie
-      setCookie(COOKIE_KEY, stored);
+    const onPrefsClosed = () =>
+      setPrefsHandled(true);
+
+    const onNewsletterClosed = () =>
+      setNewsletterHandled(true);
+
+    window.addEventListener(
+      "vc_preferences_modal_closed",
+      onPrefsClosed,
+    );
+
+    window.addEventListener(
+      "vc_newsletter_modal_closed",
+      onNewsletterClosed,
+    );
+
+    return () => {
+      window.removeEventListener(
+        "vc_preferences_modal_closed",
+        onPrefsClosed,
+      );
+
+      window.removeEventListener(
+        "vc_newsletter_modal_closed",
+        onNewsletterClosed,
+      );
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      !launchEligible ||
+      settingsOpen ||
+      savedPreference !== null ||
+      !prefsHandled ||
+      !newsletterHandled
+    ) {
       return;
     }
 
-    const t = window.setTimeout(() => setVisible(true), 900);
-    return () => window.clearTimeout(t);
-  }, [prefsHandled, newsletterHandled]);
+    /*
+     * Only the validated consent cookie
+     * can establish an existing preference.
+     * Never restore consent from localStorage.
+     */
+    if (
+      readAnalyticsConsentPreference() !== null
+    ) {
+      return;
+    }
 
-  function accept() {
-    setCookie(COOKIE_KEY, "accepted");
-    localStorage.setItem(COOKIE_KEY, "accepted"); // keep in sync
-    setVisible(false);
+    const timer = window.setTimeout(
+      () => {
+        if (
+          !isCookieSettingsOpen() &&
+          hasClientLaunchAnalyticsEligibility() &&
+          readAnalyticsConsentPreference() ===
+          null
+        ) {
+          setVisible(true);
+        }
+      },
+      900,
+    );
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    prefsHandled,
+    newsletterHandled,
+    launchEligible,
+    settingsOpen,
+    savedPreference,
+  ]);
+
+  async function choose(
+    preference: AnalyticsConsentPreference,
+  ): Promise<void> {
+    if (
+      preference === "accepted" &&
+      !hasClientLaunchAnalyticsEligibility()
+    ) {
+      setVisible(false);
+      return;
+    }
+
+    if (pendingRef.current || isCookieSettingsOpen()) {
+      return;
+    }
+
+    pendingRef.current = true;
+
+    setPending(true);
+    setError(null);
+
+    try {
+      const result =
+        await applyAnalyticsConsentPreference(
+          preference,
+        );
+
+      if (!mountedRef.current) {
+        return;
+      }
+
+      if (result.ok) {
+        setVisible(false);
+        return;
+      }
+
+      setError(
+        "We could not save your cookie choice. Please try again.",
+      );
+    } catch {
+      if (mountedRef.current) {
+        setError(
+          "We could not save your cookie choice. Please try again.",
+        );
+      }
+    } finally {
+      pendingRef.current = false;
+
+      if (mountedRef.current) {
+        setPending(false);
+      }
+    }
   }
 
-  function reject() {
-    setCookie(COOKIE_KEY, "rejected");
-    localStorage.setItem(COOKIE_KEY, "rejected"); // keep in sync
-    setVisible(false);
+  if (!launchEligible || !visible) {
+    return null;
   }
 
-  if (!visible) return null;
-
-
+  const buttonClass =
+    "rounded-full border border-[#7B2D3E] " +
+    "bg-white px-4 py-2 text-xs font-medium " +
+    "text-[#7B2D3E] transition " +
+    "hover:bg-[#7B2D3E]/5 " +
+    "disabled:cursor-wait disabled:opacity-60";
 
   return (
-  <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[60] sm:w-[min(94%,420px)]">
-    <div className="rounded-[24px] border border-[#e8ddd4] bg-[#fdf7f4] px-5 py-5 shadow-[0_20px_60px_rgba(0,0,0,0.12)]">
-      <div className="flex items-start gap-3 mb-4">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#7B2D3E]/8 text-lg">
-          🍪
+    <section
+      aria-label="Cookie preferences"
+      aria-busy={pending}
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[60] sm:w-[min(94%,420px)]"
+    >
+      <div className="rounded-[24px] border border-[#e8ddd4] bg-[#fdf7f4] px-5 py-5 shadow-[0_20px_60px_rgba(0,0,0,0.12)]">
+        <div className="flex items-start gap-3 mb-4">
+          <div
+            aria-hidden="true"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#7B2D3E]/8 text-lg"
+          >
+            {"\uD83C\uDF6A"}
+          </div>
+
+          <div>
+            <h2 className="font-heading text-[15px] text-[#1a0a0e]">
+              Your privacy
+            </h2>
+
+            <p className="mt-1 text-xs leading-relaxed text-[#6b5c4e]">
+              We use essential cookies to keep
+              Veilora Club working. With your
+              permission, we also use optional
+              analytics cookies to understand
+              how our platform is used and
+              improve your experience.
+            </p>
+          </div>
         </div>
-        <div>
-          <div className="font-heading text-[15px] text-[#1a0a0e]">Your privacy</div>
-          <p className="mt-1 text-xs leading-relaxed text-[#6b5c4e]">
-            We use cookies to keep things running and understand what you love. Accept to help us improve your experience.
+
+        {error && (
+          <p
+            role="alert"
+            className="mb-3 text-xs text-[#7B2D3E]"
+          >
+            {error}
           </p>
+        )}
+
+        {pending && (
+          <p
+            role="status"
+            className="mb-3 text-xs text-[#6b5c4e]"
+          >
+            Saving your preferences...
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => {
+              void choose("rejected");
+            }}
+            className={buttonClass}
+          >
+            Reject optional
+          </button>
+
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => {
+              void choose("accepted");
+            }}
+            className={buttonClass}
+          >
+            Accept optional
+          </button>
         </div>
       </div>
-      <div className="flex items-center justify-end gap-2">
-        <button
-          onClick={reject}
-          className="rounded-full border border-black/12 bg-white px-4 py-2 text-xs font-medium text-black/60 transition hover:bg-black/[0.03] hover:text-black"
-        >
-          Reject optional
-        </button>
-        <button
-          onClick={accept}
-          className="rounded-full bg-[#7B2D3E] px-4 py-2 text-xs font-medium text-white transition hover:opacity-90"
-        >
-          Accept cookies
-        </button>
-      </div>
-    </div>
-  </div>
+    </section>
   );
 }

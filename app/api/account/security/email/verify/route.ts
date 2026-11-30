@@ -10,6 +10,7 @@ import {
 } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { lockNewsletterEmail } from "@/lib/marketing/lockNewsletterEmail";
 import {
   createShopperMarketingConsentSync,
 } from "@/lib/marketing/createShopperMarketingConsentSync";
@@ -219,10 +220,18 @@ if (
      * could theoretically claim the address
      * after the code was originally sent.
      */
+    const oldEmail = authenticatedShopper.email.trim().toLowerCase();
+    const newEmail = pending.newEmail.trim().toLowerCase();
+
     try {
       const result =
         await prisma.$transaction(
           async (tx) => {
+            // Match the shared newsletter lock convention. Always take both
+            // locks in deterministic order, before reading subscription state.
+            for (const email of [...new Set([oldEmail, newEmail])].sort()) {
+              await lockNewsletterEmail(tx, email);
+            }
             /*
              * Re-read the challenge inside
              * the transaction.
@@ -244,7 +253,8 @@ if (
               challenge.attemptCount >=
                 MAX_ATTEMPTS ||
               challenge.codeHash !==
-                submittedCodeHash
+                submittedCodeHash ||
+              challenge.newEmail !== pending.newEmail
             ) {
               throw new Error(
                 "EMAIL_CHANGE_INVALID"
@@ -259,6 +269,7 @@ if (
                 select: {
                   id: true,
                   email: true,
+                  emailVerifiedAt: true,
                   marketingConsentVersion: true,
                 },
               });
@@ -267,6 +278,13 @@ if (
               throw new Error(
                 "SHOPPER_NOT_FOUND"
               );
+            }
+
+            if (shopper.email.trim().toLowerCase() !== oldEmail) {
+              throw new Error("EMAIL_CHANGE_STALE_SESSION");
+            }
+            if (!oldEmail || !newEmail || oldEmail === newEmail) {
+              throw new Error("EMAIL_CHANGE_INVALID");
             }
 
             /*
@@ -299,6 +317,27 @@ if (
              * and update the actual login
              * identifier together.
              */
+            // Record local withdrawal while the old verified address is
+            // still bound to this shopper. A same-email record alone is not
+            // ownership evidence. Do not modify invitation or access history.
+            if (shopper.emailVerifiedAt) {
+              await tx.waitlistSubscriber.updateMany({
+                where: {
+                  linkedShopperId: shopper.id,
+                  linkedAt: { not: null },
+                  email: { equals: oldEmail, mode: "insensitive" },
+                  invitations: {
+                    some: {
+                      shopperId: shopper.id,
+                      redeemedAt: { not: null },
+                      revokedAt: null,
+                    },
+                  },
+                  marketingWithdrawnAt: null,
+                },
+                data: { marketingWithdrawnAt: new Date() },
+              });
+            }
             const updatedShopper =
               await tx.shopper.update({
                 where: {
@@ -320,6 +359,67 @@ if (
                 },
               });
 
+            // Reset links must not survive a change of email ownership.
+            // Both address locks are held; preserve ADMIN/BRAND credentials.
+            await tx.passwordResetToken.deleteMany({
+              where: { userType: "SHOPPER", email: { in: [oldEmail, newEmail] } },
+            });
+
+            // Withdraw only newsletter subscriptions explicitly
+            // owned by this shopper at the old email address.
+            const ownedNewsletterSubscriptionsToWithdraw =
+              await tx.newsletterSubscriber.findMany({
+                where: {
+                  ownerShopperId: shopper.id,
+                  email: { equals: oldEmail, mode: "insensitive" },
+                  status: "subscribed",
+                },
+                select: {
+                  id: true,
+                },
+              });
+
+            if (ownedNewsletterSubscriptionsToWithdraw.length > 0) {
+              const ownedIds =
+                ownedNewsletterSubscriptionsToWithdraw.map(
+                  (subscription) => subscription.id
+                );
+
+              await tx.newsletterSubscriber.updateMany({
+                where: {
+                  id: { in: ownedIds },
+                  ownerShopperId: shopper.id,
+                  email: { equals: oldEmail, mode: "insensitive" },
+                  status: "subscribed",
+                },
+                data: {
+                  status: "unsubscribed",
+                  unsubscribedAt: new Date(),
+                  confirmToken: null,
+                },
+              });
+
+              await tx.newsletterWelcomeEvent.updateMany({
+                where: {
+                  subscriberId: { in: ownedIds },
+                  status: { in: ["PENDING", "FAILED"] },
+                },
+                data: {
+                  status: "CANCELLED",
+                },
+              });
+            }
+            // Invalidate pending newsletter ownership after
+            // the verified email change. An old confirmation
+            // link must not restore ownership.
+            await tx.newsletterSubscriber.updateMany({
+              where: {
+                pendingOwnerShopperId: shopper.id,
+              },
+              data: {
+                pendingOwnerShopperId: null,
+              },
+            });
             const nextConsentVersion =
               shopper.marketingConsentVersion + 1;
 
@@ -408,6 +508,13 @@ if (
           {
             status: 404,
           }
+        );
+      }
+
+      if (error instanceof Error && error.message === "EMAIL_CHANGE_STALE_SESSION") {
+        return NextResponse.json(
+          { error: "Your account email has changed. Please sign in again before verifying an email change." },
+          { status: 409 }
         );
       }
 

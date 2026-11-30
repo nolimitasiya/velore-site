@@ -625,3 +625,117 @@ describe("processShopperMarketingReconciliation", () => {
     expect(readMembership).not.toHaveBeenCalled();
   });
 });
+
+describe("historical address read-only reconciliation", () => {
+  function historicalFixture() {
+    const { operation, shopper } = createFixture();
+    const old = {
+      ...operation, reason: "EMAIL_CHANGE_OLD_ADDRESS", desiredConsent: false,
+      providerOperationType: "UNSUBSCRIBE",
+    };
+    const current = { ...shopper, email: "new@example.com", marketingConsentVersion: 5 };
+    const prior = vi.fn().mockResolvedValue({
+      providerJobId: "prior-job", reason: "ACCOUNT_OPT_IN", desiredConsent: true,
+      status: "APPLIED", providerOperationType: "SUBSCRIBE", consentVersion: 2,
+      appliedAt: new Date("2026-11-14T12:00:00Z"),
+    });
+    const syncCount = vi.fn().mockResolvedValueOnce(1).mockResolvedValue(0);
+    const ownerCount = vi.fn().mockResolvedValue(0);
+    const newsletterCount = vi.fn().mockResolvedValue(0);
+    const waitlistCount = vi.fn().mockResolvedValue(0);
+    const findOperation = vi.fn().mockResolvedValue(old);
+    const findShopper = vi.fn().mockResolvedValue(current);
+    const db = {
+      shopperMarketingConsentSync: { findUnique: findOperation, findFirst: prior, count: syncCount },
+      shopper: { findUnique: findShopper, count: ownerCount },
+      newsletterSubscriber: { count: newsletterCount },
+      waitlistSubscriber: { count: waitlistCount },
+    } as unknown as PrismaClient;
+    return { db, old, current, prior, syncCount, ownerCount, newsletterCount, waitlistCount, findOperation, findShopper };
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    transition.mockResolvedValue({ outcome: "UPDATED" });
+    readConsent.mockResolvedValue({ state: "UNSUBSCRIBED", profileId: "old-profile",
+      consentTimestamp: "2026-11-15T23:00:00Z" });
+    readMembership.mockResolvedValue("NOT_MEMBER");
+  });
+
+  it("reads the old address after a newer unrelated consent decision but never infers completion", async () => {
+    const { db, old } = historicalFixture();
+    expect(await processShopperMarketingReconciliation(db, old.id)).toEqual({
+      status: "UNRESOLVED", reason: "JOB_COMPLETION_UNVERIFIED",
+    });
+    expect(readConsent).toHaveBeenCalledExactlyOnceWith(old.email);
+    expect(transition).toHaveBeenCalledExactlyOnceWith(db, old.id, expect.objectContaining({ decision: "UNKNOWN" }));
+  });
+
+  it("checks historical waitlist-only list removal without claiming flow suppression", async () => {
+    const { db, old, findOperation, waitlistCount } = historicalFixture();
+    findOperation.mockResolvedValue({ ...old, status: "UNKNOWN", providerOperationType: "REMOVE_FROM_SHOPPER_LIST", providerJobId: null });
+    waitlistCount.mockResolvedValue(1);
+    expect(await processShopperMarketingReconciliation(db, old.id)).toEqual({
+      status: "UNRESOLVED", reason: "HISTORICAL_LIST_REMOVED_FLOW_SUPPRESSION_UNVERIFIED",
+    });
+    expect(readMembership).toHaveBeenCalledExactlyOnceWith("old-profile");
+    expect(transition).toHaveBeenCalledExactlyOnceWith(db, old.id, expect.objectContaining({ decision: "UNKNOWN" }));
+  });
+
+  it("blocks historical reconciliation after return to the old address", async () => {
+    const { db, old, current, findShopper } = historicalFixture();
+    findShopper.mockResolvedValue({ ...current, email: old.email });
+    expect(await processShopperMarketingReconciliation(db, old.id)).toEqual({ status: "UNRESOLVED", reason: "HISTORICAL_IDENTITY_CONFLICT" });
+    expect(readConsent).not.toHaveBeenCalled();
+  });
+
+  it("blocks another current owner of the historical address", async () => {
+    const { db, old, ownerCount } = historicalFixture();
+    ownerCount.mockResolvedValue(1);
+    expect(await processShopperMarketingReconciliation(db, old.id)).toEqual({ status: "UNRESOLVED", reason: "HISTORICAL_IDENTITY_CONFLICT" });
+    expect(readConsent).not.toHaveBeenCalled();
+  });
+
+  it("blocks newer same-address history", async () => {
+    const { db, old, syncCount } = historicalFixture();
+    syncCount.mockReset().mockResolvedValueOnce(1).mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    expect(await processShopperMarketingReconciliation(db, old.id)).toEqual({ status: "UNRESOLVED", reason: "HISTORICAL_IDENTITY_CONFLICT" });
+    expect(readConsent).not.toHaveBeenCalled();
+  });
+
+  it("blocks historical read without positive prior subscription evidence", async () => {
+    const { db, old, prior } = historicalFixture();
+    prior.mockResolvedValue(null);
+    expect(await processShopperMarketingReconciliation(db, old.id)).toEqual({ status: "UNRESOLVED", reason: "HISTORICAL_OWNERSHIP_UNVERIFIED" });
+    expect(readConsent).not.toHaveBeenCalled();
+  });
+
+  it("blocks a historical global operation with separate records", async () => {
+    const { db, old, newsletterCount } = historicalFixture();
+    newsletterCount.mockResolvedValue(1);
+    expect(await processShopperMarketingReconciliation(db, old.id)).toEqual({ status: "UNRESOLVED", reason: "HISTORICAL_SHARED_RECORD_REVIEW_REQUIRED" });
+    expect(readConsent).not.toHaveBeenCalled();
+  });
+
+  it("does not read an unclassified historical operation", async () => {
+    const { db, old, findOperation } = historicalFixture();
+    findOperation.mockResolvedValue({ ...old, status: "UNKNOWN", providerOperationType: null });
+    expect(await processShopperMarketingReconciliation(db, old.id)).toEqual({ status: "UNRESOLVED", reason: "HISTORICAL_PROVIDER_OPERATION_UNCLASSIFIED" });
+    expect(readConsent).not.toHaveBeenCalled();
+  });
+
+  it("fails closed on historical ownership query failure", async () => {
+    const { db, old, prior } = historicalFixture();
+    prior.mockRejectedValue(new Error("mock lookup failure"));
+    expect(await processShopperMarketingReconciliation(db, old.id)).toEqual({ status: "UNRESOLVED", reason: "HISTORICAL_OWNERSHIP_LOOKUP_FAILED" });
+    expect(readConsent).not.toHaveBeenCalled();
+  });
+
+  it("never reads the provider for a new-address local reset", async () => {
+    const { db, old, current, findOperation } = historicalFixture();
+    findOperation.mockResolvedValue({ ...old, email: current.email, reason: "EMAIL_CHANGE_NEW_ADDRESS", status: "UNKNOWN", providerOperationType: null });
+    expect(await processShopperMarketingReconciliation(db, old.id)).toEqual({ status: "UNRESOLVED", reason: "NEW_ADDRESS_RESET_REVIEW_REQUIRED" });
+    expect(readConsent).not.toHaveBeenCalled();
+    expect(transition).not.toHaveBeenCalled();
+  });
+});

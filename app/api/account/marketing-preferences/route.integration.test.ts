@@ -7,7 +7,7 @@ import {
   vi,
 } from "vitest";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import type { NextRequest } from "next/server";
 
@@ -15,11 +15,13 @@ vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({
   authenticatedShopperId: "",
+  authenticatedShopperEmail: "",
 }));
 
 vi.mock("@/lib/auth/ShopperSession", () => ({
   requireAuthenticatedShopper: vi.fn(async () => ({
     id: mocks.authenticatedShopperId,
+    email: mocks.authenticatedShopperEmail,
   })),
 }));
 
@@ -27,12 +29,14 @@ const prisma = new PrismaClient();
 
 const shopperIds: string[] = [];
 const newsletterIds: string[] = [];
+const waitlistIds: string[] = [];
+let databaseIdentityVerified = false;
 
 function emailFor(label: string) {
   return `fictional-42fx-${label}-${randomUUID()}@example.invalid`;
 }
 
-function requestWithdrawal() {
+function requestWithdrawal(marketingConsent = false) {
   return new Request(
     "http://localhost:3000/api/account/marketing-preferences",
     {
@@ -41,7 +45,7 @@ function requestWithdrawal() {
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        marketingConsent: false,
+        marketingConsent,
       }),
     }
   ) as NextRequest;
@@ -82,6 +86,36 @@ async function createNewsletter(email: string) {
   return id;
 }
 
+async function createWaitlistFixture(
+  shopper: Awaited<ReturnType<typeof createShopper>>,
+  kind: "owned" | "unlinked" | "unredeemed" | "revoked" | "different-email" | "other-owner"
+) {
+  const email = kind === "different-email" ? emailFor("historical") : shopper.email;
+  const owner = kind === "other-owner" ? await createShopper(emailFor("other-owner"), false) : shopper;
+  const subscriber = await prisma.waitlistSubscriber.create({
+    data: { name: "Fictional waitlist test", email },
+  });
+  waitlistIds.push(subscriber.id);
+  if (kind !== "unlinked") {
+    const now = new Date();
+    await prisma.waitlistSubscriber.update({
+      where: { id: subscriber.id },
+      data: { linkedShopperId: owner.id, linkedAt: now },
+    });
+    await prisma.waitlistInvitation.create({
+      data: {
+        waitlistSubscriberId: subscriber.id,
+        tokenHash: createHash("sha256").update(randomUUID()).digest("hex"),
+        expiresAt: new Date(now.getTime() + 86400000),
+        shopperId: owner.id,
+        redeemedAt: kind === "unredeemed" ? null : now,
+        revokedAt: kind === "revoked" ? now : null,
+      },
+    });
+  }
+  return subscriber.id;
+}
+
 describe("shopper withdrawal PostgreSQL integration", () => {
   let PATCH: typeof import("./route").PATCH;
 
@@ -90,68 +124,112 @@ describe("shopper withdrawal PostgreSQL integration", () => {
       "veilora_marketing_consent_test_20261111";
 
     if (
-      !process.env.DATABASE_URL?.includes(expectedDatabase) ||
-      !process.env.DIRECT_URL?.includes(expectedDatabase)
+      process.env.RUN_LOCAL_MARKETING_CONSENT_DB_TESTS !== "1"
     ) {
       throw new Error(
-        "STOP: Isolated consent database URL required."
+        "STOP: Explicit local marketing database test authorisation required."
       );
     }
 
+    for (const variable of ["DATABASE_URL", "DIRECT_URL"]) {
+      const value = process.env[variable];
+
+      if (!value) {
+        throw new Error(`STOP: ${variable} is missing.`);
+      }
+
+      let parsed: URL;
+
+      try {
+        parsed = new URL(value);
+      } catch {
+        throw new Error(`STOP: Invalid ${variable}.`);
+      }
+
+      if (
+        !["postgresql:", "postgres:"].includes(parsed.protocol) ||
+        parsed.hostname !== "127.0.0.1" ||
+        parsed.port !== "5432" ||
+        parsed.pathname !== `/${expectedDatabase}`
+      ) {
+        throw new Error(
+          `STOP: ${variable} does not target the isolated local test database.`
+        );
+      }
+    }
+
     const identity = await prisma.$queryRaw<
-      Array<{ database_name: string; server_port: number }>
+      Array<{
+        database_name: string;
+        server_port: number;
+        server_address: string | null;
+      }>
     >`
       SELECT
         current_database()::text AS database_name,
-        inet_server_port()::integer AS server_port
+        inet_server_port()::integer AS server_port,
+        host(inet_server_addr())::text AS server_address
     `;
 
     if (
       identity.length !== 1 ||
       identity[0].database_name !== expectedDatabase ||
-      identity[0].server_port !== 5432
+      identity[0].server_port !== 5432 ||
+      identity[0].server_address !== "127.0.0.1"
     ) {
       throw new Error(
-        "STOP: Unexpected PostgreSQL database identity."
+        "STOP: Unexpected PostgreSQL connection identity."
       );
     }
-
+    databaseIdentityVerified = true;
     ({ PATCH } = await import("./route"));
   });
 
   afterAll(async () => {
-    if (shopperIds.length) {
-      await prisma.shopperMarketingConsentSync.deleteMany({
-        where: { shopperId: { in: shopperIds } },
-      });
+    try {
+      if (!databaseIdentityVerified) {
+        return;
+      }
 
-      await prisma.shopperMarketingEvent.deleteMany({
-        where: { shopperId: { in: shopperIds } },
-      });
+      if (shopperIds.length) {
+        await prisma.shopperMarketingConsentSync.deleteMany({
+          where: { shopperId: { in: shopperIds } },
+        });
+
+        await prisma.shopperMarketingEvent.deleteMany({
+          where: { shopperId: { in: shopperIds } },
+        });
+      }
+
+      if (waitlistIds.length) {
+        await prisma.waitlistSubscriber.deleteMany({
+          where: { id: { in: waitlistIds } },
+        });
+      }
+
+      if (newsletterIds.length) {
+        await prisma.newsletterSubscriber.deleteMany({
+          where: { id: { in: newsletterIds } },
+        });
+      }
+
+      if (shopperIds.length) {
+        await prisma.shopper.deleteMany({
+          where: { id: { in: shopperIds } },
+        });
+      }
+    } finally {
+      await prisma.$disconnect();
     }
-
-    if (newsletterIds.length) {
-      await prisma.newsletterSubscriber.deleteMany({
-        where: { id: { in: newsletterIds } },
-      });
-    }
-
-    if (shopperIds.length) {
-      await prisma.shopper.deleteMany({
-        where: { id: { in: shopperIds } },
-      });
-    }
-
-    await prisma.$disconnect();
   });
-
-  it("atomically withdraws account and newsletter consent", async () => {
+  it("withdraws shopper consent while preserving unproven newsletter ownership", async () => {
     const email = emailFor("withdraw");
 
     const shopper = await createShopper(email, true);
     const newsletterId = await createNewsletter(email);
 
     mocks.authenticatedShopperId = shopper.id;
+    mocks.authenticatedShopperEmail = shopper.email;
 
     const response = await PATCH(requestWithdrawal());
 
@@ -177,21 +255,22 @@ describe("shopper withdrawal PostgreSQL integration", () => {
     expect(updatedShopper.marketingConsent).toBe(false);
     expect(updatedShopper.marketingConsentVersion).toBe(1);
 
-    expect(newsletter.status).toBe("unsubscribed");
-    expect(newsletter.confirmToken).toBeNull();
+    expect(newsletter.status).toBe("subscribed");
+    expect(newsletter.confirmToken).not.toBeNull();
 
     expect(operation).not.toBeNull();
     expect(operation?.desiredConsent).toBe(false);
     expect(operation?.status).toBe("PENDING");
   });
 
-  it("deactivates newsletter on repeated withdrawal", async () => {
+  it("preserves newsletter on repeated withdrawal", async () => {
     const email = emailFor("repeat");
 
     const shopper = await createShopper(email, false);
     const newsletterId = await createNewsletter(email);
 
     mocks.authenticatedShopperId = shopper.id;
+    mocks.authenticatedShopperEmail = shopper.email;
 
     const response = await PATCH(requestWithdrawal());
 
@@ -207,7 +286,7 @@ describe("shopper withdrawal PostgreSQL integration", () => {
         where: { id: shopper.id },
       });
 
-    expect(newsletter.status).toBe("unsubscribed");
+    expect(newsletter.status).toBe("subscribed");
     expect(updatedShopper.marketingConsent).toBe(false);
     expect(updatedShopper.marketingConsentVersion).toBe(1);
 
@@ -242,10 +321,46 @@ describe("shopper withdrawal PostgreSQL integration", () => {
 
     expect(shopperAfterSecondWithdrawal.marketingConsent).toBe(false);
     expect(shopperAfterSecondWithdrawal.marketingConsentVersion).toBe(1);
-    expect(newsletterAfterSecondWithdrawal.status).toBe("unsubscribed");
+    expect(newsletterAfterSecondWithdrawal.status).toBe("subscribed");
     expect(operationsAfterSecondWithdrawal).toHaveLength(1);
     expect(operationsAfterSecondWithdrawal[0].id).toBe(operations[0].id);
   });
+
+  it("persists verified waitlist withdrawal and preserves access, even after fresh shopper opt-in", async () => {
+    const shopper = await createShopper(emailFor("owned-waitlist"), true);
+    const id = await createWaitlistFixture(shopper, "owned");
+    mocks.authenticatedShopperId = shopper.id;
+    mocks.authenticatedShopperEmail = shopper.email;
+    const { isEarlyAccessShopper } = await import("@/lib/waitlist/isEarlyAccessShopper");
+    expect(await isEarlyAccessShopper(shopper.id)).toBe(true);
+    expect((await PATCH(requestWithdrawal())).status).toBe(200);
+    const first = await prisma.waitlistSubscriber.findUniqueOrThrow({ where: { id } });
+    expect(first.marketingWithdrawnAt).toBeInstanceOf(Date);
+    expect(first.linkedShopperId).toBe(shopper.id);
+    expect(await isEarlyAccessShopper(shopper.id)).toBe(true);
+    expect((await PATCH(requestWithdrawal())).status).toBe(200);
+    const afterRepeat = await prisma.waitlistSubscriber.findUniqueOrThrow({ where: { id } });
+    expect(afterRepeat.marketingWithdrawnAt).toEqual(first.marketingWithdrawnAt);
+    expect((await PATCH(requestWithdrawal(true))).status).toBe(200);
+    const afterOptIn = await prisma.waitlistSubscriber.findUniqueOrThrow({ where: { id } });
+    expect(afterOptIn.marketingWithdrawnAt).toEqual(first.marketingWithdrawnAt);
+    expect(await isEarlyAccessShopper(shopper.id)).toBe(true);
+    expect((await prisma.shopper.findUniqueOrThrow({ where: { id: shopper.id } })).marketingConsent).toBe(true);
+  });
+
+  it.each(["unlinked", "unredeemed", "revoked", "different-email", "other-owner"] as const)(
+    "preserves waitlist record without matching verified ownership: %s",
+    async (kind) => {
+      const shopper = await createShopper(emailFor(kind), true);
+      const id = await createWaitlistFixture(shopper, kind);
+      mocks.authenticatedShopperId = shopper.id;
+      mocks.authenticatedShopperEmail = shopper.email;
+      expect((await PATCH(requestWithdrawal())).status).toBe(200);
+      const after = await prisma.waitlistSubscriber.findUniqueOrThrow({ where: { id } });
+      expect(after.marketingWithdrawnAt).toBeNull();
+      expect((await prisma.shopper.findUniqueOrThrow({ where: { id: shopper.id } })).marketingConsent).toBe(false);
+    }
+  );
 
   it("rolls back withdrawal when consent-sync creation fails", async () => {
     const email = emailFor("rollback");
@@ -254,6 +369,9 @@ describe("shopper withdrawal PostgreSQL integration", () => {
     const newsletterId = await createNewsletter(email);
 
     mocks.authenticatedShopperId = shopper.id;
+    mocks.authenticatedShopperEmail = shopper.email;
+
+    const waitlistId = await createWaitlistFixture(shopper, "owned");
 
     const conflictingOperationKey =
       `shopper-marketing-consent:${shopper.id}:1:ACCOUNT_OPT_OUT`;
@@ -286,6 +404,7 @@ describe("shopper withdrawal PostgreSQL integration", () => {
 
     expect(updatedShopper.marketingConsent).toBe(true);
     expect(updatedShopper.marketingConsentVersion).toBe(0);
+    expect((await prisma.waitlistSubscriber.findUniqueOrThrow({ where: { id: waitlistId } })).marketingWithdrawnAt).toBeNull();
     expect(newsletter.status).toBe("subscribed");
     expect(newsletter.confirmToken).not.toBeNull();
   });

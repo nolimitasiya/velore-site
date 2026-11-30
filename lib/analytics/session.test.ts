@@ -1,4 +1,5 @@
 import {
+  afterEach,
   beforeEach,
   describe,
   expect,
@@ -42,11 +43,32 @@ vi.mock("@/lib/security/analyticsSessionCreationLimit", () => ({
     checkAnalyticsSessionCreationLimitMock,
 }));
 
+vi.mock("server-only", () => ({}));
+
+vi.mock("@/lib/launch/resolveLaunchAccess", () => ({
+  resolveLaunchAccess: vi.fn(),
+}));
+
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
+
+const phaseAccessMock = vi.mocked(resolveLaunchAccess);
+
 import { NextRequest } from "next/server";
 
 import {
+  AnalyticsConsentRequiredError,
   getOrCreateAnalyticsSession,
 } from "./session";
+
+beforeEach(() => {
+  vi.stubEnv("LAUNCH_MODE", "false");
+  vi.stubEnv("EARLY_ACCESS_MODE", "false");
+  phaseAccessMock.mockReset();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 function makeRequest(
   sessionId?: string,
@@ -54,11 +76,11 @@ function makeRequest(
   return new NextRequest(
     "https://example.com/",
     {
-      headers: sessionId
-        ? {
-            cookie: `vc_session=${sessionId}`,
-          }
-        : {},
+      headers: {
+        cookie: sessionId
+          ? `vc_cookie_consent=accepted; vc_session=${sessionId}`
+          : "vc_cookie_consent=accepted",
+      },
     },
   );
 }
@@ -366,4 +388,366 @@ it("reuses the existing session when PostgreSQL updates one row", async () => {
   expect(result.sessionId).toBe("existing-session");
   expect(result.isNew).toBe(false);
 });
+});
+
+describe("shared analytics session consent boundary", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  const deniedCases: Array<{
+    name: string;
+    cookie: string | null;
+  }> = [
+    {
+      name: "missing consent cookie",
+      cookie: null,
+    },
+    {
+      name: "explicit rejection",
+      cookie: "vc_cookie_consent=rejected",
+    },
+    {
+      name: "empty consent",
+      cookie: "vc_cookie_consent=",
+    },
+    {
+      name: "unknown consent",
+      cookie: "vc_cookie_consent=unknown",
+    },
+    {
+      name: "uppercase acceptance",
+      cookie: "vc_cookie_consent=ACCEPTED",
+    },
+    {
+      name: "encoded acceptance",
+      cookie: "vc_cookie_consent=%61ccepted",
+    },
+    {
+      name: "malformed encoding",
+      cookie: "vc_cookie_consent=%ZZ",
+    },
+    {
+      name: "conflicting duplicate consent",
+      cookie:
+        "vc_cookie_consent=accepted; vc_cookie_consent=rejected",
+    },
+    {
+      name: "duplicate acceptance",
+      cookie:
+        "vc_cookie_consent=accepted; vc_cookie_consent=accepted",
+    },
+    {
+      name: "existing session without consent",
+      cookie: "vc_session=existing-session",
+    },
+    {
+      name: "existing attribution without consent",
+      cookie: "vc_attribution=%7B%7D",
+    },
+    {
+      name: "rejection with existing analytics cookies",
+      cookie:
+        "vc_cookie_consent=rejected; vc_session=existing-session; vc_attribution=%7B%7D",
+    },
+    {
+      name: "authenticated shopper without analytics consent",
+      cookie: "shopper_authed=test-token",
+    },
+    {
+      name: "market preferences without analytics consent",
+      cookie: "vc_country=GB; vc_currency=GBP",
+    },
+    {
+      name: "marketing consent without analytics consent",
+      cookie: "marketing_consent=accepted",
+    },
+    {
+      name: "bare consent cookie",
+      cookie: "vc_cookie_consent",
+    },
+  ];
+
+  it.each(deniedCases)(
+    "blocks $name before any analytics processing",
+    async ({ cookie }) => {
+      const headers = new Headers({
+        "x-analytics-consent": "accepted",
+      });
+
+      if (cookie !== null) {
+        headers.set("cookie", cookie);
+      }
+
+      const req = new NextRequest(
+        "https://example.com/?vc_cookie_consent=accepted",
+        { headers },
+      );
+
+      const cookieReadSpy = vi.spyOn(req.cookies, "get");
+
+      try {
+        const result = getOrCreateAnalyticsSession(req, {
+          utmSource: "instagram",
+          utmCampaign: "launch",
+          landingPath: "/discover",
+        });
+
+        await expect(result).rejects.toBeInstanceOf(
+          AnalyticsConsentRequiredError,
+        );
+
+        await expect(result).rejects.toMatchObject({
+          name: "AnalyticsConsentRequiredError",
+          code: "ANALYTICS_CONSENT_REQUIRED",
+        });
+
+        expect(cookieReadSpy).not.toHaveBeenCalled();
+        expect(getAuthenticatedShopperMock).not.toHaveBeenCalled();
+        expect(findUniqueMock).not.toHaveBeenCalled();
+        expect(updateMock).not.toHaveBeenCalled();
+        expect(executeRawMock).not.toHaveBeenCalled();
+        expect(createMock).not.toHaveBeenCalled();
+        expect(
+          checkAnalyticsSessionCreationLimitMock,
+        ).not.toHaveBeenCalled();
+      } finally {
+        cookieReadSpy.mockRestore();
+      }
+    },
+  );
+});
+
+describe("shared session launch-phase enforcement", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+
+    getAuthenticatedShopperMock.mockResolvedValue(null);
+
+    checkAnalyticsSessionCreationLimitMock.mockResolvedValue({
+      status: "NOT_ENFORCED",
+      reason: "DISABLED",
+    });
+
+    findUniqueMock.mockResolvedValue(null);
+    executeRawMock.mockResolvedValue(1);
+
+    createMock.mockResolvedValue({
+      id: "new-session",
+    });
+  });
+
+  function configureEarlyAccess(allowed: boolean) {
+    vi.stubEnv("LAUNCH_MODE", "true");
+    vi.stubEnv("EARLY_ACCESS_MODE", "true");
+
+    phaseAccessMock.mockResolvedValue({
+      phase: "EARLY_ACCESS",
+      allowed,
+      identity: {
+        adminAuthenticated: false,
+        brandAuthenticated: false,
+        earlyAccessShopperEligible: allowed,
+      },
+    });
+  }
+
+  async function expectDenied(req: NextRequest) {
+    const cookieReadSpy = vi.spyOn(req.cookies, "get");
+
+    try {
+      await expect(
+        getOrCreateAnalyticsSession(req),
+      ).rejects.toMatchObject({
+        name: "AnalyticsConsentRequiredError",
+        code: "ANALYTICS_CONSENT_REQUIRED",
+      });
+
+      expect(cookieReadSpy).not.toHaveBeenCalled();
+      expect(getAuthenticatedShopperMock).not.toHaveBeenCalled();
+      expect(findUniqueMock).not.toHaveBeenCalled();
+      expect(updateMock).not.toHaveBeenCalled();
+      expect(executeRawMock).not.toHaveBeenCalled();
+      expect(createMock).not.toHaveBeenCalled();
+      expect(
+        checkAnalyticsSessionCreationLimitMock,
+      ).not.toHaveBeenCalled();
+    } finally {
+      cookieReadSpy.mockRestore();
+    }
+  }
+
+  it("blocks PRE_LAUNCH creation despite accepted consent", async () => {
+    vi.stubEnv("LAUNCH_MODE", "true");
+    vi.stubEnv("EARLY_ACCESS_MODE", "false");
+
+    await expectDenied(makeRequest());
+
+    expect(phaseAccessMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks PRE_LAUNCH reuse of an existing session", async () => {
+    vi.stubEnv("LAUNCH_MODE", "true");
+    vi.stubEnv("EARLY_ACCESS_MODE", "false");
+
+    await expectDenied(makeRequest("existing-session"));
+
+    expect(phaseAccessMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks PRE_LAUNCH analytics despite administrator authentication cookies", async () => {
+    vi.stubEnv("LAUNCH_MODE", "true");
+    vi.stubEnv("EARLY_ACCESS_MODE", "false");
+
+    const req = new NextRequest("https://example.com/", {
+      headers: {
+        cookie:
+          "vc_cookie_consent=accepted; admin_authed=1; vc_session=old",
+      },
+    });
+
+    await expectDenied(req);
+
+    expect(phaseAccessMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks PRE_LAUNCH analytics despite brand authentication cookies", async () => {
+    vi.stubEnv("LAUNCH_MODE", "true");
+    vi.stubEnv("EARLY_ACCESS_MODE", "false");
+
+    const req = new NextRequest("https://example.com/", {
+      headers: {
+        cookie:
+          "vc_cookie_consent=accepted; brand_authed=1; vc_session=old",
+      },
+    });
+
+    await expectDenied(req);
+
+    expect(phaseAccessMock).not.toHaveBeenCalled();
+  });
+
+  it("permits eligible EARLY_ACCESS session creation with consent", async () => {
+    configureEarlyAccess(true);
+
+    const result = await getOrCreateAnalyticsSession(
+      makeRequest(),
+    );
+
+    expect(result.sessionId).toBe("new-session");
+    expect(result.isNew).toBe(true);
+    expect(phaseAccessMock).toHaveBeenCalledOnce();
+    expect(createMock).toHaveBeenCalledOnce();
+    expect(
+      checkAnalyticsSessionCreationLimitMock,
+    ).toHaveBeenCalledOnce();
+  });
+
+  it("permits eligible EARLY_ACCESS reuse with consent", async () => {
+    configureEarlyAccess(true);
+
+    findUniqueMock.mockResolvedValue({
+      id: "existing-session",
+      lastSeenAt: new Date(),
+      shopperId: null,
+    });
+
+    const result = await getOrCreateAnalyticsSession(
+      makeRequest("existing-session"),
+    );
+
+    expect(result.sessionId).toBe("existing-session");
+    expect(result.isNew).toBe(false);
+    expect(phaseAccessMock).toHaveBeenCalledOnce();
+    expect(createMock).not.toHaveBeenCalled();
+    expect(
+      checkAnalyticsSessionCreationLimitMock,
+    ).not.toHaveBeenCalled();
+  });
+
+  it("blocks ineligible EARLY_ACCESS session creation", async () => {
+    configureEarlyAccess(false);
+
+    await expectDenied(makeRequest());
+
+    expect(phaseAccessMock).toHaveBeenCalledOnce();
+  });
+
+  it("blocks ineligible EARLY_ACCESS session reuse", async () => {
+    configureEarlyAccess(false);
+
+    await expectDenied(makeRequest("existing-session"));
+
+    expect(phaseAccessMock).toHaveBeenCalledOnce();
+  });
+
+  it("blocks EARLY_ACCESS when launch access resolution fails", async () => {
+    configureEarlyAccess(true);
+
+    phaseAccessMock.mockRejectedValue(
+      new Error("Launch access unavailable"),
+    );
+
+    await expectDenied(makeRequest("existing-session"));
+
+    expect(phaseAccessMock).toHaveBeenCalledOnce();
+  });
+
+  it("blocks EARLY_ACCESS when the resolved phase is inconsistent", async () => {
+    configureEarlyAccess(true);
+
+    phaseAccessMock.mockResolvedValue({
+      phase: "PUBLIC",
+      allowed: true,
+      identity: {
+        adminAuthenticated: false,
+        brandAuthenticated: false,
+        earlyAccessShopperEligible: false,
+      },
+    });
+
+    await expectDenied(makeRequest());
+
+    expect(phaseAccessMock).toHaveBeenCalledOnce();
+  });
+
+  it("blocks EARLY_ACCESS without consent before access resolution", async () => {
+    configureEarlyAccess(true);
+
+    const req = new NextRequest("https://example.com/", {
+      headers: {
+        cookie: "vc_session=old; vc_attribution=old",
+      },
+    });
+
+    await expectDenied(req);
+
+    expect(phaseAccessMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks EARLY_ACCESS after consent rejection", async () => {
+    configureEarlyAccess(true);
+
+    const req = new NextRequest("https://example.com/", {
+      headers: {
+        cookie:
+          "vc_cookie_consent=rejected; vc_session=old; vc_attribution=old",
+      },
+    });
+
+    await expectDenied(req);
+
+    expect(phaseAccessMock).not.toHaveBeenCalled();
+  });
+
+  it("permits PUBLIC sessions without additional launch access resolution", async () => {
+    const result = await getOrCreateAnalyticsSession(
+      makeRequest(),
+    );
+
+    expect(result.sessionId).toBe("new-session");
+    expect(result.isNew).toBe(true);
+    expect(createMock).toHaveBeenCalledOnce();
+    expect(phaseAccessMock).not.toHaveBeenCalled();
+  });
 });

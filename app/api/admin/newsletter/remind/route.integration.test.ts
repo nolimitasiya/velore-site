@@ -269,7 +269,7 @@ describe("admin newsletter reminder PostgreSQL integration", () => {
     }
   });
 
-  it("documents reminder dispatch after an overlapping unsubscribe commits", async () => {
+  it("blocks reminder dispatch after an overlapping unsubscribe commits", async () => {
     const subscriber = await createSubscriber();
 
     let signalCommitted!: () => void;
@@ -342,14 +342,8 @@ describe("admin newsletter reminder PostgreSQL integration", () => {
 
       const response = await reminderPromise;
 
-      expect(response.status).toBe(200);
-      expect(mocks.sendReminder).toHaveBeenCalledOnce();
-
-      expect(mocks.sendReminder).toHaveBeenCalledWith({
-        to: subscriber.email,
-        confirmToken: afterReminderCommit.confirmToken,
-        unsubscribeToken: subscriber.unsubscribeToken,
-      });
+      expect(response.status).toBe(409);
+      expect(mocks.sendReminder).not.toHaveBeenCalled();
     } finally {
       releaseReminder();
       transactionSpy.mockRestore();
@@ -357,6 +351,37 @@ describe("admin newsletter reminder PostgreSQL integration", () => {
       if (reminderPromise) {
         await reminderPromise.catch(() => undefined);
       }
+    }
+  });
+
+  it("blocks pending reminders after account withdrawal and permits fresh explicit opt-in", async () => {
+    const subscriber = await createSubscriber();
+    const shopper = await prisma.shopper.create({ data: {
+      email: subscriber.email, password: "fictional-test-password", emailVerifiedAt: new Date(),
+      marketingConsent: false, marketingConsentVersion: 1,
+    } });
+    try {
+      await prisma.shopperMarketingConsentSync.create({ data: {
+        shopperId: shopper.id, email: subscriber.email, consentVersion: 1,
+        reason: "ACCOUNT_OPT_OUT", desiredConsent: false, operationKey: `reminder-${randomUUID()}`,
+      } });
+      await prisma.newsletterSubscriber.update({ where: { id: subscriber.id }, data: { confirmToken: null } });
+      expect((await POST(request(subscriber.id))).status).toBe(409);
+      expect(mocks.sendReminder).not.toHaveBeenCalled();
+      expect((await prisma.newsletterSubscriber.findUniqueOrThrow({ where: { id: subscriber.id } })).confirmToken).toBeNull();
+      await prisma.$transaction(async (tx) => {
+        await lockNewsletterEmail(tx, subscriber.email);
+        await tx.shopper.update({ where: { id: shopper.id }, data: { marketingConsent: true, marketingConsentVersion: 2, marketingConsentAt: new Date() } });
+        await tx.shopperMarketingConsentSync.create({ data: {
+          shopperId: shopper.id, email: subscriber.email, consentVersion: 2,
+          reason: "ACCOUNT_OPT_IN", desiredConsent: true, operationKey: `reminder-${randomUUID()}`,
+        } });
+      });
+      expect((await POST(request(subscriber.id))).status).toBe(200);
+      expect(mocks.sendReminder).toHaveBeenCalledOnce();
+    } finally {
+      await prisma.shopperMarketingConsentSync.deleteMany({ where: { shopperId: shopper.id } });
+      await prisma.shopper.delete({ where: { id: shopper.id } });
     }
   });
 

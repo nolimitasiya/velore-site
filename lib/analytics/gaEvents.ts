@@ -1,10 +1,18 @@
+import { isClientOptionalAnalyticsAuthorized } from "@/lib/analytics/clientAnalyticsAuthorization";
+
 export function trackOutboundBrandClick(params: {
   brandName?: string | null;
   productId?: string | null;
   productName?: string | null;
   href?: string | null;
 }) {
-  if (typeof window === "undefined" || !window.gtag) return;
+  if (
+    typeof window === "undefined" ||
+    !isClientOptionalAnalyticsAuthorized() ||
+    !window.gtag
+  ) {
+    return;
+  }
 
   window.gtag("event", "outbound_brand_click", {
     brand_name: params.brandName || "unknown",

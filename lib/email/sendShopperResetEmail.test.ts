@@ -215,4 +215,8 @@ describe("Shopper reset email canonical URLs", () => {
     expect(email.html).toContain("Hi there,");
     expect(email.text).toContain("Hi there,");
   });
+  it("rejects missing provider acceptance", async () => {
+    resendMocks.send.mockResolvedValue({ data: null, error: null });
+    await expect(sendShopperResetEmail(shopperOptions)).rejects.toThrow("provider did not confirm acceptance");
+  });
 });

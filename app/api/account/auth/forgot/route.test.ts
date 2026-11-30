@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { NextRequest } from "next/server";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/marketing/lockNewsletterEmail", () => ({ lockNewsletterEmail: vi.fn() }));
 
 const {
   findShopperMock,
@@ -18,13 +19,13 @@ const {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    shopper: {
-      findUnique: findShopperMock,
-    },
-    passwordResetToken: {
-      deleteMany: deleteTokensMock,
-      create: createTokenMock,
-    },
+    $transaction: async (callback: (tx: {
+      shopper: { findUnique: typeof findShopperMock };
+      passwordResetToken: { deleteMany: typeof deleteTokensMock; create: typeof createTokenMock };
+    }) => Promise<unknown>) => callback({
+      shopper: { findUnique: findShopperMock },
+      passwordResetToken: { deleteMany: deleteTokensMock, create: createTokenMock },
+    }),
   },
 }));
 

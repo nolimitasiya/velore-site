@@ -123,6 +123,14 @@ export async function PATCH(req: NextRequest) {
 
     const result = await prisma.$transaction(
       async (tx) => {
+        // Acquire the shared email lock before the first database
+        // read so concurrent confirmation cannot establish a
+        // competing serializable snapshot.
+        await lockNewsletterEmail(
+          tx,
+          authenticatedShopper.email
+        );
+
         const shopper =
           await tx.shopper.findUnique({
             where: {
@@ -145,7 +153,14 @@ export async function PATCH(req: NextRequest) {
           };
         }
 
-        await lockNewsletterEmail(tx, shopper.email);
+        if (
+          shopper.email.trim().toLowerCase() !==
+          authenticatedShopper.email.trim().toLowerCase()
+        ) {
+          return {
+            status: "EMAIL_CHANGED" as const,
+          };
+        }
 
         const now = new Date();
 
@@ -238,6 +253,84 @@ export async function PATCH(req: NextRequest) {
         }
 
         if (!requestedConsent) {
+          // Persist withdrawal only for a verified, redeemed waitlist link.
+          // Provider uncertainty must not prevent local withdrawal.
+          // A fresh shopper opt-in never clears this historical marker.
+          if (shopper.emailVerifiedAt) {
+            await tx.waitlistSubscriber.updateMany({
+              where: {
+                linkedShopperId: shopper.id,
+                linkedAt: { not: null },
+                email: {
+                  equals: shopper.email.trim().toLowerCase(),
+                  mode: "insensitive",
+                },
+                invitations: {
+                  some: {
+                    shopperId: shopper.id,
+                    redeemedAt: { not: null },
+                    revokedAt: null,
+                  },
+                },
+                marketingWithdrawnAt: null,
+              },
+              data: { marketingWithdrawnAt: now },
+            });
+          }
+
+          // Invalidate pending ownership before any later opt-in.
+          // Do not alter independent public subscriptions.
+          await tx.newsletterSubscriber.updateMany({
+            where: {
+              pendingOwnerShopperId: shopper.id,
+            },
+            data: {
+              pendingOwnerShopperId: null,
+            },
+          });
+
+          // Only withdraw newsletter subscriptions explicitly
+          // associated with this authenticated shopper.
+          const ownedSubscriptions =
+            await tx.newsletterSubscriber.findMany({
+              where: {
+                ownerShopperId: shopper.id,
+                status: "subscribed",
+              },
+              select: {
+                id: true,
+              },
+            });
+
+          if (ownedSubscriptions.length > 0) {
+            const ownedIds = ownedSubscriptions.map(
+              (subscription) => subscription.id
+            );
+
+            await tx.newsletterSubscriber.updateMany({
+              where: {
+                id: { in: ownedIds },
+                ownerShopperId: shopper.id,
+                status: "subscribed",
+              },
+              data: {
+                status: "unsubscribed",
+                unsubscribedAt: now,
+                confirmToken: null,
+              },
+            });
+
+            await tx.newsletterWelcomeEvent.updateMany({
+              where: {
+                subscriberId: { in: ownedIds },
+                status: { in: ["PENDING", "FAILED"] },
+              },
+              data: {
+                status: "CANCELLED",
+              },
+            });
+          }
+
           await tx.shopperMarketingEvent.updateMany({
             where: {
               shopperId: shopper.id,
@@ -248,25 +341,6 @@ export async function PATCH(req: NextRequest) {
             data: {
               status: "CANCELLED",
               nextAttemptAt: null,
-            },
-          });
-        }
-
-        if (
-          !requestedConsent &&
-          shopper.emailVerifiedAt
-        ) {
-          await tx.newsletterSubscriber.updateMany({
-            where: {
-              email: shopper.email,
-              status: {
-                in: ["pending", "subscribed"],
-              },
-            },
-            data: {
-              status: "unsubscribed",
-              unsubscribedAt: now,
-              confirmToken: null,
             },
           });
         }
@@ -299,6 +373,16 @@ export async function PATCH(req: NextRequest) {
         timeout: 10000,
       }
     );
+
+    if (result.status === "EMAIL_CHANGED") {
+      return NextResponse.json(
+        {
+          error:
+            "Your account email has changed. Please sign in again before updating your marketing preferences.",
+        },
+        { status: 409 }
+      );
+    }
 
     if (result.status === "NOT_FOUND") {
       return NextResponse.json(

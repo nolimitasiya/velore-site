@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getAuthenticatedShopper } from "@/lib/auth/ShopperSession";
 import { z } from "zod";
 import crypto from "node:crypto";
 
@@ -14,7 +15,7 @@ const BodySchema = z.object({
   tags: z.array(z.string().trim().max(30)).optional(),
 });
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
     getSiteBaseUrl();
   } catch {
@@ -54,10 +55,21 @@ export async function POST(req: Request) {
     let result;
 
     try {
+      const authenticatedShopper =
+        await getAuthenticatedShopper(req);
+
+      const authenticatedShopperId =
+        authenticatedShopper &&
+        authenticatedShopper.email.trim().toLowerCase() ===
+          body.email.trim().toLowerCase()
+          ? authenticatedShopper.id
+          : undefined;
+
       result = await createNewsletterSubscription({
         email: body.email,
         source: body.source,
         tags: body.tags,
+        authenticatedShopperId,
       });
     } catch (error) {
       if (

@@ -5,6 +5,7 @@ import HeaderNav from "@/components/HeaderNav";
 import HeaderSearch from "@/components/HeaderSearch";
 import StickyHeader from "@/components/StickyHeader";
 import CookieBanner from "@/components/CookieBanner";
+import CookieSettings from "@/components/CookieSettings";
 import { NewsletterSignup } from "@/components/NewsletterSignup";
 import { NewsletterModal } from "@/components/newsletter/NewsletterModal";
 import Link from "next/link";
@@ -247,6 +248,7 @@ export default function SiteShell({ children }: { children: React.ReactNode }) {
       </div>
     </div>
   </div>
+  <div className="pb-6 text-center"><CookieSettings /></div>
 </footer>
 
       <ShopperPreferencesModal />

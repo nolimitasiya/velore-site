@@ -135,6 +135,7 @@ describe("shopper email verification route baseline", () => {
           updateMany: mocks.updateShopper,
           findUnique: mocks.findMarketingShopper,
         },
+        waitlistInvitation: { findFirst: vi.fn().mockResolvedValue(null) },
         shopperMarketingEvent: {
           create: mocks.createMarketingEvent,
         },

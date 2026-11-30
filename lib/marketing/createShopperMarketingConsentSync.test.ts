@@ -94,7 +94,7 @@ describe("createShopperMarketingConsentSync", () => {
     });
   });
 
-  it("supports a new-address email-change operation", async () => {
+  it("records a new-address reset without queueing provider work", async () => {
     const { tx, create } = createMockTransaction();
 
     await createShopperMarketingConsentSync({
@@ -111,8 +111,19 @@ describe("createShopperMarketingConsentSync", () => {
         email: "new@example.test",
         desiredConsent: false,
         reason: "EMAIL_CHANGE_NEW_ADDRESS",
+        status: "SUPERSEDED",
+        providerOperationType: null,
+        lastError: "Local new-address consent reset; no provider request authorised.",
       }),
     });
+  });
+
+  it("rejects a new-address reset that grants consent", async () => {
+    const { tx, create } = createMockTransaction();
+    await expect(createShopperMarketingConsentSync({
+      tx, ...baseInput, reason: "EMAIL_CHANGE_NEW_ADDRESS",
+    })).rejects.toThrow("New-address reset cannot grant marketing consent.");
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("normalises email addresses", async () => {

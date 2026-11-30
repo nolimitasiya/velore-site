@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 import { isLoadTestRequest } from "@/lib/security/loadTest";
+import { resolveLaunchPhase } from "@/lib/launch/accessPolicy";
 
 function isPublicAsset(pathname: string) {
   if (pathname.startsWith("/_next/")) return true;
@@ -92,6 +93,7 @@ function isLaunchPublicPage(pathname: string) {
     pathname.startsWith("/storefront/")||
     pathname === "/brands" ||
     pathname.startsWith("/brands/") ||
+    pathname === "/waitlist/unsubscribe" ||
     pathname === "/newsletter/confirm" ||
     pathname.startsWith("/newsletter/confirm") ||
     pathname === "/newsletter/unsubscribe" ||
@@ -178,6 +180,7 @@ function isUnauthedAllowedRoute(pathname: string) {
     pathname === "/api/account/auth/login" ||
     pathname === "/api/account/auth/logout" ||
     pathname === "/api/account/auth/register" ||
+    pathname === "/api/account/auth/invitation" ||
     pathname === "/api/account/auth/forgot" ||
     pathname === "/api/account/auth/reset" ||
 
@@ -197,7 +200,11 @@ function isUnauthedAllowedRoute(pathname: string) {
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  const launchMode = process.env.LAUNCH_MODE === "true";
+  const launchMode =
+    resolveLaunchPhase({
+      LAUNCH_MODE: process.env.LAUNCH_MODE,
+      EARLY_ACCESS_MODE: process.env.EARLY_ACCESS_MODE,
+    }) !== "PUBLIC";
 
   // Always allow assets and technical/public infrastructure routes
   if (isPublicAsset(pathname)) {

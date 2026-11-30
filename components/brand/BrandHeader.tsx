@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  beginAnalyticsAuthenticationTransition,
+} from "@/lib/analytics/clientLaunchEligibilityRequest";
+
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
@@ -34,9 +38,16 @@ export function BrandHeader({ brandName }: { brandName: string }) {
   async function logout() {
     setBusy(true);
     try {
-      await fetch("/api/brand/auth/logout", { method: "POST" });
-      router.push("/brand/login");
-      router.refresh();
+      const finishAuthenticationTransition =
+        beginAnalyticsAuthenticationTransition();
+      
+      try {
+        await fetch("/api/brand/auth/logout", { method: "POST" });
+        router.push("/brand/login");
+        router.refresh();
+      } finally {
+        finishAuthenticationTransition();
+      }
     } finally {
       setBusy(false);
     }

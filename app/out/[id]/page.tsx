@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
+import { canUseOptionalAnalytics } from "@/lib/analytics/launchPhasePolicy";
 import RedirectClient from "./RedirectClient";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +20,12 @@ export default async function OutPage({
   params,
   searchParams,
 }: OutPageProps) {
+  const access = await resolveLaunchAccess();
+
+  if (!access.allowed) {
+    redirect("/?locked=1");
+  }
+
   const { id } = await params;
   const resolvedSearchParams = await searchParams;
 
@@ -58,6 +66,7 @@ export default async function OutPage({
     <RedirectClient
       productId={id}
       brandName={product.brand.name}
+      analyticsEligible={canUseOptionalAnalytics(access.phase, access.allowed)}
       trackingQuery={query.toString()}
     />
   );

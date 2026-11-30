@@ -1,5 +1,14 @@
 "use client";
 
+import { fetchAnalyticsCookieResponse } from "@/lib/analytics/clientAnalyticsCookieBarrier";
+
+import { useClientAnalyticsAuthorization } from "@/lib/analytics/useClientAnalyticsAuthorization";
+
+import {
+  captureAnalyticsConsentScope,
+  isAnalyticsConsentScopeActive,
+} from "@/lib/analytics/clientConsentScope";
+
 import { useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import {  ensureAnalyticsSession,} from "@/lib/analytics/clientSession";
@@ -12,9 +21,15 @@ export default function ProductViewTracker({
   productId,
 }: ProductViewTrackerProps) {
   const sentRef = useRef(false);
+  const analyticsAuthorized = useClientAnalyticsAuthorization();
   const searchParams = useSearchParams();
 
   useEffect(() => {
+    if (!analyticsAuthorized) return;
+
+    const consentScope = captureAnalyticsConsentScope();
+
+    if (!consentScope) return;
     if (sentRef.current) {
       return;
     }
@@ -23,7 +38,7 @@ export default function ProductViewTracker({
       return;
     }
 
-    sentRef.current = true;
+    let cancelled = false;
 
     const discoverySource =
       searchParams.get("src");
@@ -96,18 +111,18 @@ const entryContextType =
 
     void ensureAnalyticsSession()
   .then((ready) => {
-    if (!ready) {
-      /*
-       * Allow this tracker to try again if
-       * session initialisation failed.
-       */
-      sentRef.current = false;
-      return;
-    }
+    if (
+            cancelled ||
+            !ready ||
+            sentRef.current ||
+            !isAnalyticsConsentScopeActive(consentScope)
+          ) {
+            return;
+          }
 
-    return fetch(
-      "/api/events/product-view",
-      {
+          sentRef.current = true;
+
+    return fetchAnalyticsCookieResponse("/api/events/product-view", {
         method: "POST",
 
         headers: {
@@ -118,7 +133,7 @@ const entryContextType =
         credentials:
           "same-origin",
 
-        keepalive: true,
+        keepalive: false,
 
         body: JSON.stringify({
           productId,
@@ -138,18 +153,20 @@ const entryContextType =
           entryPageNumber,
           entryContextType,
         }),
-      }
-    );
+      }, () => !cancelled && isAnalyticsConsentScopeActive(consentScope));
   })
   .catch((error) => {
-    sentRef.current = false;
+          if (cancelled) return;
 
     console.error(
       "Unable to record product view",
       error
     );
   });
-  }, [productId, searchParams]);
+      return () => {
+      cancelled = true;
+    };
+  }, [productId, searchParams, analyticsAuthorized]);
 
   return null;
 }

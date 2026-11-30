@@ -16,12 +16,14 @@ vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({
   authenticatedShopperId: "",
+  authenticatedShopperEmail: "",
   sendWelcome: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/lib/auth/ShopperSession", () => ({
   requireAuthenticatedShopper: vi.fn(async () => ({
     id: mocks.authenticatedShopperId,
+    email: mocks.authenticatedShopperEmail,
   })),
 }));
 
@@ -59,7 +61,7 @@ async function createShopper(email: string) {
   return shopper;
 }
 
-async function createNewsletter(email: string) {
+async function createNewsletter(email: string, shopperId: string) {
   const id = randomUUID();
   const token = randomUUID();
 
@@ -69,6 +71,8 @@ async function createNewsletter(email: string) {
       email,
       status: "pending",
       confirmToken: token,
+      ownerShopperId: null,
+      pendingOwnerShopperId: shopperId,
     },
   });
 
@@ -203,9 +207,10 @@ describe("newsletter/account consent concurrency", () => {
 
     const email = emailFor("withdraw-first");
     const shopper = await createShopper(email);
-    const newsletter = await createNewsletter(email);
+    const newsletter = await createNewsletter(email, shopper.id);
 
     mocks.authenticatedShopperId = shopper.id;
+    mocks.authenticatedShopperEmail = shopper.email;
 
     const withdrawal = await withdraw();
 
@@ -220,7 +225,9 @@ describe("newsletter/account consent concurrency", () => {
     const state = await inspect(shopper.id, newsletter.id);
 
     expect(state.shopper.marketingConsent).toBe(false);
-    expect(state.newsletter.status).toBe("unsubscribed");
+    expect(state.newsletter.status).toBe("pending");
+    expect(state.newsletter.pendingOwnerShopperId).toBeNull();
+    expect(state.newsletter.ownerShopperId).toBeNull();
     expect(state.operations.filter(
       (operation) => operation.reason === "ACCOUNT_OPT_OUT"
     )).toHaveLength(1);
@@ -233,9 +240,10 @@ describe("newsletter/account consent concurrency", () => {
 
     const email = emailFor("confirm-first");
     const shopper = await createShopper(email);
-    const newsletter = await createNewsletter(email);
+    const newsletter = await createNewsletter(email, shopper.id);
 
     mocks.authenticatedShopperId = shopper.id;
+    mocks.authenticatedShopperEmail = shopper.email;
 
     const confirmation = await confirm(newsletter.token);
 
@@ -262,9 +270,10 @@ describe("newsletter/account consent concurrency", () => {
 
     const email = emailFor("welcome-outbox");
     const shopper = await createShopper(email);
-    const newsletter = await createNewsletter(email);
+    const newsletter = await createNewsletter(email, shopper.id);
 
     mocks.authenticatedShopperId = shopper.id;
+    mocks.authenticatedShopperEmail = shopper.email;
 
     const confirmation = await confirm(newsletter.token);
 
@@ -296,9 +305,10 @@ describe("newsletter/account consent concurrency", () => {
 
     const email = emailFor("post-commit-outbox");
     const shopper = await createShopper(email);
-    const newsletter = await createNewsletter(email);
+    const newsletter = await createNewsletter(email, shopper.id);
 
     mocks.authenticatedShopperId = shopper.id;
+    mocks.authenticatedShopperEmail = shopper.email;
 
     let releaseTransaction!: () => void;
     let signalTransactionCommitted!: () => void;
@@ -382,9 +392,10 @@ describe("newsletter/account consent concurrency", () => {
 
     const email = emailFor("simultaneous");
     const shopper = await createShopper(email);
-    const newsletter = await createNewsletter(email);
+    const newsletter = await createNewsletter(email, shopper.id);
 
     mocks.authenticatedShopperId = shopper.id;
+    mocks.authenticatedShopperEmail = shopper.email;
 
     const [confirmation, withdrawal] = await Promise.all([
       confirm(newsletter.token),
@@ -397,7 +408,13 @@ describe("newsletter/account consent concurrency", () => {
 
     if (withdrawal.status === 200) {
       expect(state.shopper.marketingConsent).toBe(false);
-      expect(state.newsletter.status).toBe("unsubscribed");
+      expect(["pending", "unsubscribed"]).toContain(
+        state.newsletter.status
+      );
+      if (state.newsletter.status === "pending") {
+        expect(state.newsletter.ownerShopperId).toBeNull();
+      }
+      expect(state.newsletter.pendingOwnerShopperId).toBeNull();
       expect(state.operations.some(
         (operation) =>
           operation.reason === "ACCOUNT_OPT_OUT"

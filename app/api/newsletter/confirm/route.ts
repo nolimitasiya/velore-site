@@ -55,6 +55,7 @@ export async function GET(req: Request) {
             status: string;
             subscriptionGeneration: number;
             unsubscribeToken: string | null;
+            pendingOwnerShopperId: string | null;
           }>
         >`
           SELECT
@@ -62,7 +63,8 @@ export async function GET(req: Request) {
             "email",
             "status",
             "subscriptionGeneration",
-            "unsubscribeToken"
+            "unsubscribeToken",
+            "pendingOwnerShopperId"
           FROM "NewsletterSubscriber"
           WHERE "confirmToken" = ${token}
           FOR UPDATE
@@ -134,6 +136,54 @@ export async function GET(req: Request) {
           return { status: "BLOCKED" as const };
         }
 
+        // Pending ownership is valid only while the initiating
+        // shopper still controls the same verified email.
+        let confirmedOwnerShopperId: string | null = null;
+
+        if (subscriber.pendingOwnerShopperId) {
+          const pendingOwner = await tx.shopper.findUnique({
+            where: {
+              id: subscriber.pendingOwnerShopperId,
+            },
+            select: {
+              email: true,
+              emailVerifiedAt: true,
+            },
+          });
+
+          if (
+            pendingOwner?.emailVerifiedAt &&
+            pendingOwner.email.trim().toLowerCase() ===
+              subscriber.email.trim().toLowerCase()
+          ) {
+            const latestOwnerConsentOperation =
+              await tx.shopperMarketingConsentSync.findFirst({
+                where: {
+                  shopperId: subscriber.pendingOwnerShopperId,
+                  email: subscriber.email,
+                  reason: {
+                    in: ["ACCOUNT_OPT_IN", "ACCOUNT_OPT_OUT"],
+                  },
+                },
+                orderBy: [
+                  { consentVersion: "desc" },
+                  { createdAt: "desc" },
+                ],
+                select: {
+                  reason: true,
+                },
+              });
+
+            if (
+              latestOwnerConsentOperation?.reason !==
+              "ACCOUNT_OPT_OUT"
+            ) {
+              confirmedOwnerShopperId =
+                subscriber.pendingOwnerShopperId;
+            }
+          }
+        }
+
         const unsubscribeToken =
           subscriber.unsubscribeToken ??
           globalThis.crypto.randomUUID();
@@ -145,6 +195,8 @@ export async function GET(req: Request) {
             confirmedAt: new Date(),
             confirmToken: null,
             unsubscribeToken,
+            ownerShopperId: confirmedOwnerShopperId,
+            pendingOwnerShopperId: null,
           },
         });
 

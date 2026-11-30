@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchAnalyticsCookieResponse } from "@/lib/analytics/clientAnalyticsCookieBarrier";
+
 import {
   useEffect,
   useState,
@@ -19,6 +21,11 @@ import {
 import {
   ensureAnalyticsSession,
 } from "@/lib/analytics/clientSession";
+
+import {
+  captureAnalyticsConsentScope,
+  isAnalyticsConsentScopeActive,
+} from "@/lib/analytics/clientConsentScope";
 
 
 type WishlistAnalyticsContext = {
@@ -89,6 +96,9 @@ export default function WishlistButton({
   async function toggle(e: React.MouseEvent) {
   e.preventDefault();
   e.stopPropagation();
+
+  // Capture consent for this action without restricting wishlist functionality.
+  const consentScope = captureAnalyticsConsentScope();
 
   // Check authentication first
   const me = await fetch(
@@ -165,15 +175,20 @@ export default function WishlistButton({
      *
      * Analytics failure must never break the wishlist.
      */
-    void ensureAnalyticsSession()
-  .then((ready) => {
-    if (!ready) {
+    if (!isAnalyticsConsentScopeActive(consentScope)) {
       return;
     }
 
-    return fetch(
-      "/api/events/wishlist",
-      {
+    void ensureAnalyticsSession()
+  .then((ready) => {
+    if (
+      !ready ||
+      !isAnalyticsConsentScopeActive(consentScope)
+    ) {
+      return;
+    }
+
+    return fetchAnalyticsCookieResponse("/api/events/wishlist", {
         method: "POST",
 
         headers: {
@@ -184,7 +199,7 @@ export default function WishlistButton({
         credentials:
           "same-origin",
 
-        keepalive: true,
+        keepalive: false,
 
         body: JSON.stringify({
           productId,
@@ -348,8 +363,7 @@ entryContextType:
   searchParams.get("entry_ctx") ??
   null,
         }),
-      }
-    );
+      }, () => isAnalyticsConsentScopeActive(consentScope));
   })
   .catch((error) => {
     console.error(

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import { Region, ProductType } from "@prisma/client";
 import { getAvailableStyles } from "@/lib/storefront/getAvailableStyles";
 
@@ -33,6 +34,15 @@ function parseCsv(value: string | null): string[] {
 }
 
 export async function GET(req: NextRequest) {
+  const access = await resolveLaunchAccess();
+
+  if (!access.allowed) {
+    return NextResponse.json(
+      { error: "Launch access required" },
+      { status: 403 }
+    );
+  }
+
   const url = new URL(req.url);
 
   const typeRaw = (url.searchParams.get("type") || "").toUpperCase();

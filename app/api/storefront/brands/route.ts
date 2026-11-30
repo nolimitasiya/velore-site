@@ -1,10 +1,20 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
+  const access = await resolveLaunchAccess();
+
+  if (!access.allowed) {
+    return NextResponse.json(
+      { error: "Launch access required" },
+      { status: 403 }
+    );
+  }
+
   const { searchParams } = new URL(req.url);
 
   const region = searchParams.get("region")?.toUpperCase() || null;      // e.g. "EUROPE"

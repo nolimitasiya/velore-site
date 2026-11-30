@@ -1,6 +1,26 @@
 "use client";
 
+import { fetchAnalyticsCookieResponse } from "@/lib/analytics/clientAnalyticsCookieBarrier";
+
+import {
+  captureAnalyticsConsentScope,
+  isAnalyticsConsentScopeActive,
+} from "@/lib/analytics/clientConsentScope";
+
 import { useEffect, useRef } from "react";
+
+import {
+  useClientAnalyticsAuthorization,
+  useClientAnalyticsGeneration,
+} from "@/lib/analytics/useClientAnalyticsAuthorization";
+
+import {
+  ANALYTICS_CONSENT_CHANGED_EVENT,
+} from "@/lib/analytics/clientConsent";
+
+import {
+  ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
+} from "@/lib/analytics/clientLaunchEligibility";
 
 import type {
   DiscoverySource,
@@ -47,11 +67,15 @@ export default function ProductImpressionTracker({
   children,
 }: ProductImpressionTrackerProps) {
 
+const analyticsAuthorized = useClientAnalyticsAuthorization();
+const analyticsGeneration = useClientAnalyticsGeneration();
+
 const elementRef = useRef<HTMLDivElement | null>(null);
 const recordedRef = useRef(false);
+const transmittedRef = useRef(false);
 const trackedProductIdRef = useRef(productId);
 
-const processingProductIdRef = useRef<string | null>(null);
+const processingOperationRef = useRef<symbol | null>(null);
 const metadataRef = useRef({
   sourcePage,
   sectionKey,
@@ -81,38 +105,112 @@ metadataRef.current = {
 };
 
   useEffect(() => {
-  const element = elementRef.current;
+    // Product identity, not metadata or eligibility changes,
+    // determines whether this is a new card measurement.
+    if (trackedProductIdRef.current !== productId) {
+      recordedRef.current = false;
+      transmittedRef.current = false;
+      processingOperationRef.current = null;
+      trackedProductIdRef.current = productId;
+    }
 
-  if (!element) {
-    return;
-  }
+    if (!analyticsAuthorized) return;
 
-  // Reset impression tracking only when the product changes.
-// Changes to attribution metadata must not create duplicates.
-if (trackedProductIdRef.current !== productId) {
-  recordedRef.current = false;
-  trackedProductIdRef.current = productId;
-}
+    const consentScope = captureAnalyticsConsentScope();
 
-let isMounted = true;
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
-let retryCount = 0;
+    if (!consentScope) return;
+
+    const element = elementRef.current;
+
+    if (
+      !element ||
+      recordedRef.current ||
+      transmittedRef.current
+    ) {
+      return;
+    }
+
+    let active = true;
+    let observer: IntersectionObserver | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryCount = 0;
+    let visibilityCaptured = false;
+    let ownedOperation: symbol | null = null;
+
+    function isActive(): boolean {
+      return (
+        active &&
+        trackedProductIdRef.current === productId &&
+        isAnalyticsConsentScopeActive(consentScope)
+      );
+    }
+
+    function stop() {
+      active = false;
+
+      observer?.disconnect();
+
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+
+      if (
+        ownedOperation !== null &&
+        processingOperationRef.current === ownedOperation
+      ) {
+        processingOperationRef.current = null;
+      }
+
+      window.removeEventListener(
+        ANALYTICS_CONSENT_CHANGED_EVENT,
+        handleAuthorizationChange,
+      );
+
+      window.removeEventListener(
+        ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
+        handleAuthorizationChange,
+      );
+
+      window.removeEventListener(
+        "focus",
+        handleAuthorizationChange,
+      );
+
+      document.removeEventListener(
+        "visibilitychange",
+        handleAuthorizationChange,
+      );
+    }
+
+    function handleAuthorizationChange() {
+      if (!isActive()) {
+        stop();
+      }
+    }
 
     async function submitImpression() {
       if (
-  !isMounted ||
-  recordedRef.current ||
-  processingProductIdRef.current === productId
-) {
-  return;
-}
+        !isActive() ||
+        recordedRef.current ||
+        transmittedRef.current ||
+        processingOperationRef.current !== null
+      ) {
+        return;
+      }
 
-processingProductIdRef.current = productId;
+      const operation = Symbol("impression-operation");
+
+      ownedOperation = operation;
+      processingOperationRef.current = operation;
 
       try {
         const ready = await ensureAnalyticsSession();
 
-        if (!isMounted) {
+        if (
+          !isActive() ||
+          processingOperationRef.current !== operation
+        ) {
           return;
         }
 
@@ -120,7 +218,7 @@ processingProductIdRef.current = productId;
           if (
             shouldRetryImpressionSession(
               retryCount,
-              isMounted,
+              active,
             )
           ) {
             retryCount += 1;
@@ -134,59 +232,98 @@ processingProductIdRef.current = productId;
           return;
         }
 
-        const response = await fetch(
-          "/api/events/product-impression",
-          {
+        // Once transmitted, the server may have processed the
+        // event even if its response is lost or arrives late.
+        transmittedRef.current = true;
+
+        const response = await fetchAnalyticsCookieResponse("/api/events/product-impression", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
             },
             credentials: "same-origin",
-            keepalive: true,
+            keepalive: false,
             body: JSON.stringify({
               productId,
-             ...metadataRef.current,
-             sourcePath: window.location.pathname,
+              ...metadataRef.current,
+              sourcePath: window.location.pathname,
             }),
-          },
-        );
+          }, () => !((!isActive()) || (processingOperationRef.current !== operation)) && trackedProductIdRef.current === productId && isAnalyticsConsentScopeActive(consentScope));
 
+        if (!response) return;
         const result = await response.json().catch(() => null);
 
         if (
-  response.ok &&
-  result?.ok === true &&
-  trackedProductIdRef.current === productId
-) {
-  recordedRef.current = true;
-}
+          isActive() &&
+          processingOperationRef.current === operation &&
+          response.ok &&
+          result?.ok === true
+        ) {
+          recordedRef.current = true;
+        }
       } catch (error) {
-        console.error(
-          "Unable to record product impression",
-          error,
-        );
+        if (isActive()) {
+          console.error(
+            "Unable to record product impression",
+            error,
+          );
+        }
       } finally {
-  if (processingProductIdRef.current === productId) {
-    processingProductIdRef.current = null;
-  }
- }
-}
+        if (processingOperationRef.current === operation) {
+          processingOperationRef.current = null;
+        }
 
-    const observer = new IntersectionObserver(
+        if (ownedOperation === operation) {
+          ownedOperation = null;
+        }
+      }
+    }
+
+    window.addEventListener(
+      ANALYTICS_CONSENT_CHANGED_EVENT,
+      handleAuthorizationChange,
+    );
+
+    window.addEventListener(
+      ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
+      handleAuthorizationChange,
+    );
+
+    window.addEventListener(
+      "focus",
+      handleAuthorizationChange,
+    );
+
+    document.addEventListener(
+      "visibilitychange",
+      handleAuthorizationChange,
+    );
+
+    if (!isActive()) {
+      stop();
+      return;
+    }
+
+    observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
 
         if (
+          !isActive() ||
+          visibilityCaptured ||
           !entry ||
           !entry.isIntersecting ||
           entry.intersectionRatio < 0.5 ||
           recordedRef.current ||
-          processingProductIdRef.current === productId
+          transmittedRef.current ||
+          processingOperationRef.current !== null
         ) {
           return;
         }
 
-        observer.disconnect();
+        visibilityCaptured = true;
+
+        observer?.disconnect();
 
         void submitImpression();
       },
@@ -197,16 +334,8 @@ processingProductIdRef.current = productId;
 
     observer.observe(element);
 
-    return () => {
-      isMounted = false;
-
-      observer.disconnect();
-
-      if (retryTimer !== null) {
-        clearTimeout(retryTimer);
-      }
-    };
-    }, [productId]);
+    return stop;
+  }, [productId, analyticsAuthorized, analyticsGeneration]);
 
   return (
     <div ref={elementRef}>

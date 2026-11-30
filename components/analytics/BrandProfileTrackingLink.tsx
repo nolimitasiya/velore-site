@@ -1,5 +1,7 @@
 "use client";
 
+import { isClientOptionalAnalyticsAuthorized } from "@/lib/analytics/clientAnalyticsAuthorization";
+
 import Link from "next/link";
 
 export default function BrandProfileTrackingLink({
@@ -20,7 +22,13 @@ export default function BrandProfileTrackingLink({
       href={href}
       className={className}
       onClick={() => {
-        if (typeof window === "undefined" || !window.gtag) return;
+        if (
+          typeof window === "undefined" ||
+          !isClientOptionalAnalyticsAuthorized() ||
+          typeof window.gtag !== "function"
+        ) {
+          return;
+        }
 
         window.gtag("event", "brand_profile_click", {
           brand_name: brandName,

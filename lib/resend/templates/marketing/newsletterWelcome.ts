@@ -2,6 +2,7 @@ import { FROM_MARKETING, REPLY_TO_MARKETING } from "../../client";
 import { getSiteBaseUrl } from "@/lib/config/siteUrl";
 import { sendEmail } from "../../send";
 import { veiloraEmailTemplate } from "../base/veiloraBase";
+import { NEWSLETTER_WELCOME_EVENT_TAG, newsletterWelcomeEventTagValue } from "@/lib/marketing/newsletterWelcomeEventTag";
 
 export async function sendNewsletterWelcomeEmail(opts: {
   to: string;
@@ -75,5 +76,6 @@ export async function sendNewsletterWelcomeEmail(opts: {
     html,
     replyTo: REPLY_TO_MARKETING,
     idempotencyKey: opts.idempotencyKey,
+    ...(opts.idempotencyKey ? { tags: [{ name: NEWSLETTER_WELCOME_EVENT_TAG, value: newsletterWelcomeEventTagValue(opts.idempotencyKey) }] } : {}),
   });
 }

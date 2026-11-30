@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Badge, Region, ProductType } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import { parseStorefrontFilters, type RawSearchParams } from "@/lib/storefront/parseFilters";
 import { buildStorefrontWhere } from "@/lib/storefront/buildStorefrontWhere";
 
@@ -82,6 +83,15 @@ function searchParamsToRaw(sp: URLSearchParams): RawSearchParams {
 }
 
 export async function GET(req: NextRequest) {
+  const access = await resolveLaunchAccess();
+
+  if (!access.allowed) {
+    return NextResponse.json(
+      { error: "Launch access required" },
+      { status: 403 }
+    );
+  }
+
   try {
     const url = new URL(req.url);
     const pathname = url.searchParams.get("pathname") || "";

@@ -12,6 +12,7 @@ import {
 
 import {
   classifyShopperMarketingProviderOperation,
+  retireUnsentNewAddressReset,
   transitionShopperMarketingSync,
 } from "./transitionShopperMarketingSync";
 
@@ -48,6 +49,8 @@ export type MarketingSyncWorkerResult =
 
 type WorkerOptions = {
   enableProviderSubmission?: boolean;
+  // Not wired to cron. Historical submission remains explicitly disabled by default.
+  enableHistoricalProviderSubmission?: boolean;
   allowedEmail?: string;
 };
 
@@ -109,29 +112,100 @@ export async function processOneShopperMarketingSync(
       : { status: "TRANSITION_CONFLICT" };
   }
 
-  // The first live integration must not submit historical
-  // old-address unsubscribe operations. Those require
-  // additional newsletter/waitlist ownership checks.
-  if (claimed.reason === "EMAIL_CHANGE_OLD_ADDRESS") {
-    const transitioned =
-      await transitionShopperMarketingSync(
-        db,
-        claimed.id,
-        claimed.claimToken,
-        {
-          status: "UNKNOWN",
-          error:
-            "Old-address unsubscribe requires ownership review.",
-        }
-      );
+  const historical = claimed.reason === "EMAIL_CHANGE_OLD_ADDRESS";
 
+  const blockAddressOperation = async (reason: string): Promise<MarketingSyncWorkerResult> => {
+    const transitioned = await transitionShopperMarketingSync(
+      db, claimed.id, claimed.claimToken,
+      { status: "UNKNOWN", error: `Address ownership review: ${reason}` }
+    );
     return transitioned
-      ? {
-          status: "BLOCKED",
-          reason: "OLD_ADDRESS_OWNERSHIP_REVIEW",
-        }
+      ? { status: "BLOCKED", reason }
       : { status: "TRANSITION_CONFLICT" };
+  };
+
+  // A reset at the new address is not proof of prior shopper marketing
+  // ownership. Never turn it into a global unsubscribe or list removal.
+  if (claimed.reason === "EMAIL_CHANGE_NEW_ADDRESS") {
+    if (!claimed.desiredConsent && await retireUnsentNewAddressReset(
+      db, claimed.id, claimed.claimToken
+    )) {
+      return { status: "SUPERSEDED" };
+    }
+    // A conflict or any prior provider evidence is not permission to retry.
+    return blockAddressOperation("NEW_ADDRESS_RESET_REVIEW_REQUIRED");
   }
+
+  // Historical ownership is stricter than matching an email address or
+  // seeing a provider list membership. Require positive prior evidence.
+  // Any separate subscriber record limits the operation to shopper-list
+  // removal. Never infer permission to suppress other lists globally.
+  let historicalSharedRecords: { newsletter: number; waitlist: number } | null = null;
+  const historicalOwnershipFailure = async (): Promise<string | null> => {
+    if (!historical) return null;
+    if (claimed.desiredConsent !== false ||
+        !Number.isSafeInteger(claimed.consentVersion) || claimed.consentVersion < 2 ||
+        !claimed.email.trim()) return "OLD_ADDRESS_INVALID_OPERATION";
+    const email = { equals: claimed.email.trim().toLowerCase(), mode: "insensitive" as const };
+    try {
+      const [previousOptIn, pairedReset, otherOwners, otherHistory, newerHistory,
+        newsletterRecords, waitlistRecords] = await Promise.all([
+        db.shopperMarketingConsentSync.findFirst({
+          where: {
+            shopperId: claimed.shopperId, email,
+            consentVersion: { lt: claimed.consentVersion },
+            // Inspect the latest prior operation, not an older matching opt-in.
+          },
+          select: { providerJobId: true, consentVersion: true, reason: true,
+            desiredConsent: true, status: true, providerOperationType: true, appliedAt: true },
+          orderBy: [{ consentVersion: "desc" }, { createdAt: "desc" }],
+        }),
+        db.shopperMarketingConsentSync.count({
+          where: {
+            shopperId: claimed.shopperId, consentVersion: claimed.consentVersion,
+            reason: "EMAIL_CHANGE_NEW_ADDRESS", desiredConsent: false,
+            NOT: { email },
+          },
+        }),
+        db.shopper.count({ where: { email } }),
+        db.shopperMarketingConsentSync.count({
+          where: { email, shopperId: { not: claimed.shopperId } },
+        }),
+        db.shopperMarketingConsentSync.count({
+          where: {
+            email, shopperId: claimed.shopperId, id: { not: claimed.id },
+            consentVersion: { gte: claimed.consentVersion },
+          },
+        }),
+        db.newsletterSubscriber.count({ where: { email } }),
+        db.waitlistSubscriber.count({ where: { email } }),
+      ]);
+      if (!previousOptIn?.providerJobId?.trim() || pairedReset !== 1 ||
+          previousOptIn.reason !== "ACCOUNT_OPT_IN" ||
+          previousOptIn.desiredConsent !== true || previousOptIn.status !== "APPLIED" ||
+          previousOptIn.providerOperationType !== "SUBSCRIBE" ||
+          !previousOptIn.appliedAt || previousOptIn.consentVersion < 1) {
+        return "OLD_ADDRESS_OWNERSHIP_REVIEW";
+      }
+      if (otherOwners !== 0 || otherHistory !== 0 || newerHistory !== 0) {
+        return "OLD_ADDRESS_OWNERSHIP_CONFLICT";
+      }
+      if (historicalSharedRecords && (
+        historicalSharedRecords.newsletter !== newsletterRecords ||
+        historicalSharedRecords.waitlist !== waitlistRecords
+      )) {
+        return "OLD_ADDRESS_SHARED_SUBSCRIPTION_CHANGED";
+      }
+      historicalSharedRecords = { newsletter: newsletterRecords, waitlist: waitlistRecords };
+      return null;
+    } catch {
+      return "OLD_ADDRESS_OWNERSHIP_LOOKUP_FAILED";
+    }
+  };
+
+  const initialHistoricalFailure = await historicalOwnershipFailure();
+  if (initialHistoricalFailure) return blockAddressOperation(initialHistoricalFailure);
+  const readHistoricalSharedRecords = () => historicalSharedRecords;
 
   const ordering =
     await checkShopperMarketingProviderOrdering(
@@ -163,7 +237,8 @@ export async function processOneShopperMarketingSync(
       : { status: "TRANSITION_CONFLICT" };
   }
 
-  if (options.enableProviderSubmission !== true) {
+  if (options.enableProviderSubmission !== true ||
+      (historical && options.enableHistoricalProviderSubmission !== true)) {
     const released =
       await releaseShopperMarketingSyncClaim(
         db,
@@ -175,6 +250,118 @@ export async function processOneShopperMarketingSync(
       ? { status: "READY_NOT_SUBMITTED" }
       : { status: "TRANSITION_CONFLICT" };
   }
+
+  // Capture the ownership checks used to choose the withdrawal operation.
+  // Recheck them after provider reads/classification, before either mutation.
+  let withdrawalOwnership: {
+    confirmedNewsletterCount: number;
+    matchingWaitlistCount: number;
+  } | null = null;
+
+  const revalidateBeforeProviderMutation = async (): Promise<MarketingSyncWorkerResult | null> => {
+    if (withdrawalOwnership) {
+      let reason: string | null = null;
+      try {
+        const [confirmedNewsletterCount, matchingWaitlistCount] = await Promise.all([
+          db.newsletterSubscriber.count({
+            where: {
+              email: { equals: claimed.email, mode: "insensitive" },
+              status: "subscribed",
+            },
+          }),
+          db.waitlistSubscriber.count({
+            where: { email: { equals: claimed.email, mode: "insensitive" } },
+          }),
+        ]);
+        if (
+          confirmedNewsletterCount !== withdrawalOwnership.confirmedNewsletterCount ||
+          matchingWaitlistCount !== withdrawalOwnership.matchingWaitlistCount
+        ) {
+          reason = "WITHDRAWAL_OWNERSHIP_CHANGED";
+        }
+      } catch {
+        reason = "WITHDRAWAL_OWNERSHIP_LOOKUP_FAILED";
+      }
+      if (reason) {
+        const transitioned = await transitionShopperMarketingSync(
+          db, claimed.id, claimed.claimToken,
+          { status: "UNKNOWN", error: `Final withdrawal ownership check blocked: ${reason}` }
+        );
+        return transitioned
+          ? { status: "BLOCKED", reason }
+          : { status: "TRANSITION_CONFLICT" };
+      }
+    }
+
+    // Revalidate current consent immediately before provider submission.
+    const finalValidation =
+      await validateClaimedShopperMarketingSync(
+        db,
+        claimed.id,
+        claimed.claimToken
+      );
+
+    if (finalValidation.status === "SUPERSEDED") {
+      const transitioned =
+        await transitionShopperMarketingSync(
+          db,
+          claimed.id,
+          claimed.claimToken,
+          { status: "SUPERSEDED" }
+        );
+
+      return transitioned
+        ? { status: "SUPERSEDED" }
+        : { status: "TRANSITION_CONFLICT" };
+    }
+
+    if (finalValidation.status === "BLOCKED") {
+      const transitioned =
+        await transitionShopperMarketingSync(
+          db,
+          claimed.id,
+          claimed.claimToken,
+          {
+            status: "UNKNOWN",
+            error: `Final validation blocked: ${finalValidation.reason}`,
+          }
+        );
+
+      return transitioned
+        ? {
+            status: "BLOCKED",
+            reason: finalValidation.reason,
+          }
+        : { status: "TRANSITION_CONFLICT" };
+    }
+
+    if (finalValidation.status !== "READY") {
+      const released =
+        await releaseShopperMarketingSyncClaim(
+          db,
+          claimed.id,
+          claimed.claimToken
+        );
+
+      return released
+        ? {
+            status: "INVALID_CLAIM",
+            reason: finalValidation.reason,
+          }
+        : { status: "TRANSITION_CONFLICT" };
+    }
+    if (historical) {
+      const failure = await historicalOwnershipFailure();
+      if (failure) return blockAddressOperation(failure);
+      const finalOrdering = await checkShopperMarketingProviderOrdering(db, {
+        id: claimed.id, shopperId: claimed.shopperId, email: claimed.email,
+      });
+      if (finalOrdering.status === "BLOCKED") {
+        return blockAddressOperation(finalOrdering.reason);
+      }
+    }
+    return null;
+  };
 
   // DEVELOPMENT ONLY:
   // No production route or cron should invoke this with
@@ -217,9 +404,72 @@ export async function processOneShopperMarketingSync(
         : { status: "TRANSITION_CONFLICT" };
     }
 
-    if (confirmedNewsletterCount > 0) {
-      // Preserve independently confirmed newsletter consent.
-      // Remove only shopper-list membership; never globally unsubscribe.
+    // A waitlist signup may represent independent launch-update consent.
+    // Until ownership is established, never globally unsubscribe an
+    // email associated with a waitlist record.
+    let matchingWaitlistCount: number;
+
+    try {
+      matchingWaitlistCount = await db.waitlistSubscriber.count({
+        where: {
+          email: {
+            equals: claimed.email,
+            mode: "insensitive",
+          },
+        },
+      });
+    } catch {
+      const transitioned = await transitionShopperMarketingSync(
+        db,
+        claimed.id,
+        claimed.claimToken,
+        {
+          status: "UNKNOWN",
+          error: "Waitlist ownership lookup failed before provider submission.",
+        }
+      );
+
+      return transitioned
+        ? {
+            status: "BLOCKED",
+            reason: "WAITLIST_OWNERSHIP_LOOKUP_FAILED",
+          }
+        : { status: "TRANSITION_CONFLICT" };
+    }
+
+    const shared = readHistoricalSharedRecords();
+    if (historical && (!shared || confirmedNewsletterCount > shared.newsletter ||
+        matchingWaitlistCount !== shared.waitlist)) {
+      return blockAddressOperation("OLD_ADDRESS_SHARED_SUBSCRIPTION_CHANGED");
+    }
+    const historicalListOnly = historical && shared !== null &&
+      (shared.newsletter > 0 || shared.waitlist > 0);
+
+    withdrawalOwnership = { confirmedNewsletterCount, matchingWaitlistCount };
+
+    if (!historicalListOnly && matchingWaitlistCount > 0 && confirmedNewsletterCount === 0) {
+      const transitioned = await transitionShopperMarketingSync(
+        db,
+        claimed.id,
+        claimed.claimToken,
+        {
+          status: "UNKNOWN",
+          error: "Global unsubscribe blocked: waitlist consent ownership requires review.",
+        }
+      );
+
+      return transitioned
+        ? {
+            status: "BLOCKED",
+            reason: "WAITLIST_OWNERSHIP_REVIEW_REQUIRED",
+          }
+        : { status: "TRANSITION_CONFLICT" };
+    }
+
+    if (confirmedNewsletterCount > 0 || historicalListOnly) {
+      // Preserve independently confirmed newsletter consent and any
+      // historical separate subscriber records. Remove only shopper-list
+      // membership; never globally unsubscribe.
       let profileId: string | null = null;
       let membership: string = "UNKNOWN";
 
@@ -276,6 +526,9 @@ export async function processOneShopperMarketingSync(
         if (!classified) {
           return { status: "TRANSITION_CONFLICT" };
         }
+
+        const finalFailure = await revalidateBeforeProviderMutation();
+        if (finalFailure) return finalFailure;
 
         await removeShopperFromKlaviyoList({ profileId });
 
@@ -385,63 +638,8 @@ export async function processOneShopperMarketingSync(
     }
   }
 
-  // Revalidate current consent immediately before provider submission.
-  const finalValidation =
-    await validateClaimedShopperMarketingSync(
-      db,
-      claimed.id,
-      claimed.claimToken
-    );
-
-  if (finalValidation.status === "SUPERSEDED") {
-    const transitioned =
-      await transitionShopperMarketingSync(
-        db,
-        claimed.id,
-        claimed.claimToken,
-        { status: "SUPERSEDED" }
-      );
-
-    return transitioned
-      ? { status: "SUPERSEDED" }
-      : { status: "TRANSITION_CONFLICT" };
-  }
-
-  if (finalValidation.status === "BLOCKED") {
-    const transitioned =
-      await transitionShopperMarketingSync(
-        db,
-        claimed.id,
-        claimed.claimToken,
-        {
-          status: "UNKNOWN",
-          error: `Final validation blocked: ${finalValidation.reason}`,
-        }
-      );
-
-    return transitioned
-      ? {
-          status: "BLOCKED",
-          reason: finalValidation.reason,
-        }
-      : { status: "TRANSITION_CONFLICT" };
-  }
-
-  if (finalValidation.status !== "READY") {
-    const released =
-      await releaseShopperMarketingSyncClaim(
-        db,
-        claimed.id,
-        claimed.claimToken
-      );
-
-    return released
-      ? {
-          status: "INVALID_CLAIM",
-          reason: finalValidation.reason,
-        }
-      : { status: "TRANSITION_CONFLICT" };
-  }
+  const finalFailure = await revalidateBeforeProviderMutation();
+  if (finalFailure) return finalFailure;
 
   try {
     const submission =

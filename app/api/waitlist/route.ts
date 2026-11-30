@@ -4,6 +4,7 @@ import {
 } from "next/server";
 
 import { prisma } from "@/lib/prisma";
+import { isServerOptionalAnalyticsAuthorized } from "@/lib/analytics/serverAnalyticsAuthorization";
 import { ANALYTICS_SESSION_COOKIE } from "@/lib/analytics/session";
 
 export const runtime = "nodejs";
@@ -117,45 +118,36 @@ if (!emailPattern.test(email)) {
      * current analytics session.
      */
     const analyticsSessionId =
-      req.cookies
-        .get(
-          ANALYTICS_SESSION_COOKIE
-        )
-        ?.value
-        ?.trim() || null;
+      (await isServerOptionalAnalyticsAuthorized(req))
+        ? req.cookies
+            .get(ANALYTICS_SESSION_COOKIE)
+            ?.value
+            ?.trim() || null
+        : null;
 
     const analyticsSession =
       analyticsSessionId
         ? await prisma.analyticsSession.findUnique({
             where: {
-              id:
-                analyticsSessionId,
+              id: analyticsSessionId,
             },
-
             select: {
               id: true,
-
-              acquisitionSource:
-                true,
-
-              acquisitionMedium:
-                true,
-
-              acquisitionCampaign:
-                true,
-
-              acquisitionContent:
-                true,
-
-              acquisitionTerm:
-                true,
-
-              landingPath:
-                true,
-
-              referrer:
-                true,
+              acquisitionSource: true,
+              acquisitionMedium: true,
+              acquisitionCampaign: true,
+              acquisitionContent: true,
+              acquisitionTerm: true,
+              landingPath: true,
+              referrer: true,
             },
+          }).catch((error: unknown) => {
+            console.error(
+              "[waitlist] Attribution lookup failed",
+              error,
+            );
+
+            return null;
           })
         : null;
 
@@ -212,6 +204,7 @@ if (!emailPattern.test(email)) {
           friendlyName,
 
         email,
+        confirmationQueuedAt: new Date(),
 
         analyticsSessionId:
           analyticsSession?.id ??

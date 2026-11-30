@@ -1,5 +1,7 @@
 "use client";
 
+import { isClientOptionalAnalyticsAuthorized } from "@/lib/analytics/clientAnalyticsAuthorization";
+
 import Link from "next/link";
 
 export default function HeroCtaTrackingLink({
@@ -16,7 +18,13 @@ export default function HeroCtaTrackingLink({
       href={href}
       className={className}
       onClick={() => {
-        if (typeof window === "undefined" || !window.gtag) return;
+        if (
+          typeof window === "undefined" ||
+          !isClientOptionalAnalyticsAuthorized() ||
+          typeof window.gtag !== "function"
+        ) {
+          return;
+        }
 
         window.gtag("event", "hero_cta_click", {
           cta_label: label,

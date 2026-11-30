@@ -21,6 +21,7 @@ export type KlaviyoMarketingConsentResult = {
 type KlaviyoProfile = {
   id?: unknown;
   attributes?: {
+    email?: unknown;
     subscriptions?: {
       email?: {
         marketing?: {
@@ -124,6 +125,7 @@ export async function readShopperMarketingConsentFromKlaviyo(
       revision: KLAVIYO_REVISION,
     },
     cache: "no-store",
+    redirect: "error",
   });
 
   if (!response.ok) {
@@ -146,7 +148,13 @@ export async function readShopperMarketingConsentFromKlaviyo(
     };
   }
 
-  if (payload.data.length !== 1) {
+  // One result on an incomplete page does not establish a unique identity.
+  const links = "links" in payload ? payload.links : null;
+  if (
+    !links || typeof links !== "object" ||
+    !("next" in links) || links.next !== null ||
+    payload.data.length !== 1
+  ) {
     return {
       state: "UNKNOWN",
       profileId: null,
@@ -155,7 +163,12 @@ export async function readShopperMarketingConsentFromKlaviyo(
 
   const profile = payload.data[0];
 
-  if (!profile || typeof profile !== "object") {
+  if (
+    !profile || typeof profile !== "object" ||
+    profile.type !== "profile" ||
+    typeof profile.attributes?.email !== "string" ||
+    profile.attributes.email.trim().toLowerCase() !== normalisedEmail
+  ) {
     return {
       state: "UNKNOWN",
       profileId: null,
@@ -174,6 +187,25 @@ export async function readShopperMarketingConsentFromKlaviyo(
 export async function readShopperListMembershipFromKlaviyo(
   profileId: string
 ): Promise<"MEMBER" | "NOT_MEMBER" | "UNKNOWN"> {
+  return readListMembership(profileId, process.env.KLAVIYO_SHOPPER_LIST_ID, "shopper");
+}
+
+/** Observe only the dedicated historical waitlist list. */
+export async function readWaitlistListMembershipFromKlaviyo(
+  profileId: string,
+  expectedListId: string
+): Promise<"MEMBER" | "NOT_MEMBER" | "UNKNOWN"> {
+  const listId = process.env.KLAVIYO_WAITLIST_LIST_ID?.trim();
+  const shopperListId = process.env.KLAVIYO_SHOPPER_LIST_ID?.trim();
+  if (!listId || !shopperListId || listId === shopperListId || listId !== expectedListId) {
+    throw new Error("Waitlist list identity not verified");
+  }
+  return readListMembership(profileId, listId, "waitlist");
+}
+
+async function readListMembership(
+  profileId: string, listId: string | undefined, list: "shopper" | "waitlist"
+): Promise<"MEMBER" | "NOT_MEMBER" | "UNKNOWN"> {
   const id = profileId.trim();
 
   if (!id) {
@@ -181,14 +213,13 @@ export async function readShopperListMembershipFromKlaviyo(
   }
 
   const apiKey = process.env.KLAVIYO_PRIVATE_API_KEY;
-  const listId = process.env.KLAVIYO_SHOPPER_LIST_ID;
 
   if (!apiKey) {
     throw new Error("Missing KLAVIYO_PRIVATE_API_KEY");
   }
 
   if (!listId) {
-    throw new Error("Missing KLAVIYO_SHOPPER_LIST_ID");
+    throw new Error(`Missing KLAVIYO_${list.toUpperCase()}_LIST_ID`);
   }
 
   const baseUrl = new URL(
@@ -217,6 +248,7 @@ export async function readShopperListMembershipFromKlaviyo(
           revision: "2026-07-15",
         },
         cache: "no-store",
+        redirect: "error",
       });
     } catch {
       return "UNKNOWN";
@@ -224,7 +256,7 @@ export async function readShopperListMembershipFromKlaviyo(
 
     if (!response.ok) {
       throw new Error(
-        `Klaviyo shopper list membership lookup failed (${response.status})`
+        `Klaviyo ${list} list membership lookup failed (${response.status})`
       );
     }
 
@@ -250,7 +282,7 @@ export async function readShopperListMembershipFromKlaviyo(
     }
 
     for (const profile of payload.data) {
-      if (!profile || typeof profile.id !== "string") {
+      if (!profile || typeof profile.id !== "string" || !profile.id.trim()) {
         return "UNKNOWN";
       }
 
@@ -261,11 +293,12 @@ export async function readShopperListMembershipFromKlaviyo(
 
     const next = payload.links?.next;
 
-    if (next == null || next === "") {
+    // Only an explicitly terminal page supports a negative membership result.
+    if (next === null) {
       return "NOT_MEMBER";
     }
 
-    if (typeof next !== "string") {
+    if (typeof next !== "string" || !next.trim()) {
       return "UNKNOWN";
     }
 
@@ -280,7 +313,14 @@ export async function readShopperListMembershipFromKlaviyo(
     if (
       parsed.protocol !== "https:" ||
       parsed.origin !== baseUrl.origin ||
-      parsed.pathname !== baseUrl.pathname
+      parsed.pathname !== baseUrl.pathname ||
+      parsed.username || parsed.password || parsed.hash ||
+      [...parsed.searchParams.keys()].some(
+        (key) => key !== "page[cursor]" && key !== "page[size]"
+      ) ||
+      parsed.searchParams.getAll("page[cursor]").length !== 1 ||
+      !parsed.searchParams.get("page[cursor]")?.trim() ||
+      parsed.searchParams.getAll("page[size]").length > 1
     ) {
       return "UNKNOWN";
     }

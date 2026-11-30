@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   findConsentSync: vi.fn(),
   update: vi.fn(),
   sendNewsletterWelcomeEmail: vi.fn(),
+  createWelcomeEvent: vi.fn(),
+  findPendingOwner: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -93,10 +95,14 @@ describe("Newsletter confirmation route canonical URL safety", () => {
         email: candidate.email,
         status: candidate.status ?? "pending",
         unsubscribeToken: candidate.unsubscribeToken ?? null,
+        subscriptionGeneration: candidate.subscriptionGeneration ?? 1,
+        pendingOwnerShopperId: candidate.pendingOwnerShopperId ?? null,
       }];
     });
 
     mocks.executeRaw.mockResolvedValue(1);
+    mocks.createWelcomeEvent.mockResolvedValue({ id: "welcome-event-1" });
+    mocks.findPendingOwner.mockResolvedValue(null);
     mocks.findVerifiedShoppers.mockResolvedValue([]);
     mocks.findConsentSync.mockResolvedValue(null);
 
@@ -108,6 +114,10 @@ describe("Newsletter confirmation route canonical URL safety", () => {
         },
         shopper: {
           findMany: mocks.findVerifiedShoppers,
+          findUnique: mocks.findPendingOwner,
+        },
+        newsletterWelcomeEvent: {
+          create: mocks.createWelcomeEvent,
         },
         shopperMarketingConsentSync: {
           findFirst: mocks.findConsentSync,
@@ -194,6 +204,68 @@ describe("Newsletter confirmation route canonical URL safety", () => {
     expectNoMutationOrEmail();
   });
 
+  it("assigns confirmed ownership to the verified pending shopper", async () => {
+    mocks.findFirst.mockResolvedValue({
+      id: "subscriber-1",
+      email: "shopper@example.com",
+      status: "pending",
+      unsubscribeToken: "unsubscribe-token",
+      pendingOwnerShopperId: "verified-shopper-id",
+    });
+
+    mocks.findPendingOwner.mockResolvedValue({
+      email: "shopper@example.com",
+      emailVerifiedAt: new Date("2026-11-01T12:00:00.000Z"),
+    });
+
+    const response = await GET(request("confirm-token"));
+
+    expectRedirect(response, "success");
+
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "subscribed",
+          ownerShopperId: "verified-shopper-id",
+          pendingOwnerShopperId: null,
+        }),
+      })
+    );
+  });
+
+  it("does not assign ownership after the pending shopper withdrew consent", async () => {
+    mocks.findFirst.mockResolvedValue({
+      id: "subscriber-1",
+      email: "shopper@example.com",
+      status: "pending",
+      unsubscribeToken: "unsubscribe-token",
+      pendingOwnerShopperId: "verified-shopper-id",
+    });
+
+    mocks.findPendingOwner.mockResolvedValue({
+      email: "shopper@example.com",
+      emailVerifiedAt: new Date("2026-11-01T12:00:00.000Z"),
+    });
+
+    mocks.findConsentSync.mockResolvedValue({
+      reason: "ACCOUNT_OPT_OUT",
+    });
+
+    const response = await GET(request("confirm-token"));
+
+    expect(mocks.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          ownerShopperId: "verified-shopper-id",
+        }),
+      })
+    );
+
+    expect(
+      response.status === 307 ||
+      response.status === 308
+    ).toBe(true);
+  });
   it("confirms pending subscribers", async () => {
     const response = await GET(request("confirm-token"));
 
@@ -206,6 +278,8 @@ describe("Newsletter confirmation route canonical URL safety", () => {
         confirmedAt: expect.any(Date),
         confirmToken: null,
         unsubscribeToken: "unsubscribe-token",
+        ownerShopperId: null,
+        pendingOwnerShopperId: null,
       },
     });
   });
@@ -213,10 +287,16 @@ describe("Newsletter confirmation route canonical URL safety", () => {
   it("sends a welcome email after confirmation", async () => {
     await GET(request("confirm-token"));
 
-    expect(mocks.sendNewsletterWelcomeEmail).toHaveBeenCalledWith({
-      to: "shopper@example.com",
-      unsubscribeToken: "unsubscribe-token",
+    expect(mocks.createWelcomeEvent).toHaveBeenCalledWith({
+      data: {
+        subscriberId: "subscriber-1",
+        subscriptionGeneration: 1,
+        eventKey: "newsletter-welcome:subscriber-1:1",
+        status: "PENDING",
+        attemptCount: 0,
+      },
     });
+    expect(mocks.sendNewsletterWelcomeEmail).not.toHaveBeenCalled();
   });
 
   it("confirms the subscription before sending the welcome email", async () => {
@@ -227,14 +307,15 @@ describe("Newsletter confirmation route canonical URL safety", () => {
       return {};
     });
 
-    mocks.sendNewsletterWelcomeEmail.mockImplementation(async () => {
-      order.push("email");
+    mocks.createWelcomeEvent.mockImplementation(async () => {
+      order.push("outbox");
       return {};
     });
 
     await GET(request("confirm-token"));
 
-    expect(order).toEqual(["update", "email"]);
+    expect(order).toEqual(["update", "outbox"]);
+    expect(mocks.sendNewsletterWelcomeEmail).not.toHaveBeenCalled();
   });
 
   it("generates and stores a missing unsubscribe token", async () => {
@@ -259,10 +340,8 @@ describe("Newsletter confirmation route canonical URL safety", () => {
       /^[0-9a-f-]{36}$/i
     );
 
-    expect(mocks.sendNewsletterWelcomeEmail).toHaveBeenCalledWith({
-      to: "shopper@example.com",
-      unsubscribeToken: tokenUpdate.data.unsubscribeToken,
-    });
+    expect(mocks.createWelcomeEvent).toHaveBeenCalledTimes(1);
+    expect(mocks.sendNewsletterWelcomeEmail).not.toHaveBeenCalled();
   });
 
   it("does not rotate an existing unsubscribe token", async () => {

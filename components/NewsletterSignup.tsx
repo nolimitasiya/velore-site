@@ -35,7 +35,7 @@ return (
   <div className="w-full">
     {done ? (
       <div className="rounded-xl border border-[#7B2D3E]/15 bg-[#7B2D3E]/5 px-4 py-3 font-body text-sm text-[#7B2D3E]">
-        Check your inbox to confirm 💌
+        Check your inbox for a confirmation email, if needed 💌
       </div>
     ) : (
       <>

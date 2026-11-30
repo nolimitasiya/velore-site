@@ -1,0 +1,28 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("server-only",()=>({}));
+const m=vi.hoisted(()=>({subscriber:vi.fn(),issue:vi.fn(),current:vi.fn(),shopper:vi.fn(),record:vi.fn(),send:vi.fn()}));
+vi.mock("@/lib/prisma",()=>({prisma:{waitlistSubscriber:{findFirst:m.subscriber},waitlistInvitation:{findFirst:m.current,updateMany:m.record},shopper:{findUnique:m.shopper}}}));
+vi.mock("@/lib/resend/client",()=>({resend:{emails:{send:m.send}}}));
+vi.mock("./issueInvitation",()=>({issueWaitlistInvitation:m.issue}));
+import {processEarlyAccessInvitation} from "./processEarlyAccessInvitation";
+import {earlyAccessInvitationEmail} from "@/lib/resend/templates/marketing/earlyAccessInvitation";
+const id="00000000-0000-4000-8000-000000000001", token="ab".repeat(32), secret="cd".repeat(32), email="test@example.invalid";
+const invoke=()=>processEarlyAccessInvitation(id,{enableProviderSubmission:true});
+describe("controlled invitation dispatch",()=>{
+ beforeEach(()=>{vi.resetAllMocks();vi.stubEnv("LAUNCH_MODE","true");vi.stubEnv("EARLY_ACCESS_MODE","true");vi.stubEnv("EARLY_ACCESS_INVITATION_ENABLED","true");vi.stubEnv("EARLY_ACCESS_INVITATION_TRACKING_DISABLED","true");vi.stubEnv("WAITLIST_UNSUBSCRIBE_SECRET",secret);m.subscriber.mockResolvedValue({id,email,name:"Test Name"});m.issue.mockResolvedValue({invitationId:"invite-id",email,name:"Test Name",token,expiresAt:new Date(Date.now()+86400000)});m.current.mockResolvedValue({id:"invite-id"});m.shopper.mockResolvedValue(null);m.send.mockResolvedValue({data:{id:"provider-id"},error:null});m.record.mockResolvedValue({count:1});});
+ afterEach(()=>vi.unstubAllEnvs());
+ it("fails closed without explicit enable",async()=>{expect((await processEarlyAccessInvitation(id)).status).toBe("DISABLED");expect(m.issue).not.toHaveBeenCalled();});
+ it("blocks prelaunch",async()=>{vi.stubEnv("EARLY_ACCESS_MODE","false");expect((await invoke()).status).toBe("DISABLED");expect(m.issue).not.toHaveBeenCalled();});
+ it("blocks public launch",async()=>{vi.stubEnv("LAUNCH_MODE","false");expect((await invoke()).status).toBe("DISABLED");expect(m.issue).not.toHaveBeenCalled();});
+ it("blocks unverified tracking configuration",async()=>{vi.stubEnv("EARLY_ACCESS_INVITATION_TRACKING_DISABLED","");expect((await invoke()).status).toBe("UNCONFIGURED");expect(m.issue).not.toHaveBeenCalled();});
+ it("blocks missing secret",async()=>{vi.stubEnv("WAITLIST_UNSUBSCRIBE_SECRET","");expect((await invoke()).status).toBe("UNCONFIGURED");expect(m.issue).not.toHaveBeenCalled();});
+ it("skips withdrawn, linked or previously reserved rows",async()=>{m.subscriber.mockResolvedValue(null);expect((await invoke()).status).toBe("INELIGIBLE");expect(m.subscriber).toHaveBeenCalledWith(expect.objectContaining({where:{id,marketingWithdrawnAt:null,linkedShopperId:null,invitations:{none:{}}}}));expect(m.issue).not.toHaveBeenCalled();});
+ it("does not send if issuance loses race",async()=>{m.issue.mockRejectedValue(new Error("conflict"));expect((await invoke()).status).toBe("REVIEW");expect(m.send).not.toHaveBeenCalled();});
+ it("does not send after withdrawal or invalidation",async()=>{m.current.mockResolvedValue(null);expect((await invoke()).status).toBe("REVIEW");expect(m.send).not.toHaveBeenCalled();});
+ it("does not send to a newly registered shopper",async()=>{m.shopper.mockResolvedValue({id});expect((await invoke()).status).toBe("REVIEW");expect(m.send).not.toHaveBeenCalled();});
+ it("submits one tagged message and records acceptance",async()=>{expect(await invoke()).toEqual({status:"ACCEPTED",invitationId:"invite-id",providerMessageId:"provider-id"});expect(m.issue).toHaveBeenCalledWith(id,{firstDeliveryForEmail:email});expect(m.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({to:email,html:expect.stringContaining("/account/register#invite="+token),tags:[{name:"veilora_early_access_invitation",value:"invite-id"}]}),{idempotencyKey:"waitlist-invitation:invite-id"});expect(m.record).toHaveBeenCalledWith({where:{id:"invite-id",waitlistSubscriberId:id,sentAt:null},data:{sentAt:expect.any(Date)}});});
+ it("leaves unknown submission for review, no acceptance write",async()=>{m.send.mockRejectedValue(new Error("unknown"));expect((await invoke()).status).toBe("REVIEW");expect(m.record).not.toHaveBeenCalled();});
+ it("does not record provider rejection",async()=>{m.send.mockResolvedValue({data:null,error:{message:"rejected"}});expect((await invoke()).status).toBe("REVIEW");expect(m.record).not.toHaveBeenCalled();});
+ it("reports acceptance recording conflict",async()=>{m.record.mockResolvedValue({count:0});expect((await invoke()).status).toBe("REVIEW");expect(m.send).toHaveBeenCalledTimes(1);});
+ it("escapes name and embeds scoped unsubscribe",()=>{const result=earlyAccessInvitationEmail({id,email,token,secret,name:"<b> Test"});expect(result.html).toContain("Salam &lt;b&gt;,");expect(result.html).toContain("/waitlist/unsubscribe?token="+id);expect(result.html).not.toContain("Salam <b>");});
+});

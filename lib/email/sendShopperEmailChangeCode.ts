@@ -107,7 +107,7 @@ Veilora Club
 ${baseUrl}
   `;
 
-  await resend.emails.send({
+  const { data, error } = await resend.emails.send({
     from,
     to: opts.to,
     subject: "Verify your new email address — Veilora Club",
@@ -115,4 +115,6 @@ ${baseUrl}
     text,
     ...(replyTo ? { replyTo } : {}),
   });
+  if (error) throw new Error("Email change verification delivery failed.");
+  if (!data?.id) throw new Error("Email change verification provider did not confirm acceptance.");
 }

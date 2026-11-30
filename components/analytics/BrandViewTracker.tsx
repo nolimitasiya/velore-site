@@ -1,5 +1,14 @@
 "use client";
 
+import { fetchAnalyticsCookieResponse } from "@/lib/analytics/clientAnalyticsCookieBarrier";
+
+import { useClientAnalyticsAuthorization } from "@/lib/analytics/useClientAnalyticsAuthorization";
+
+import {
+  captureAnalyticsConsentScope,
+  isAnalyticsConsentScopeActive,
+} from "@/lib/analytics/clientConsentScope";
+
 import {
   useEffect,
   useRef,
@@ -20,13 +29,18 @@ type BrandViewTrackerProps = {
 export default function BrandViewTracker({
   brandId,
 }: BrandViewTrackerProps) {
-  const sentRef =
-    useRef(false);
+  const sentRef = useRef(false);
+  const analyticsAuthorized = useClientAnalyticsAuthorization();
 
   const searchParams =
     useSearchParams();
 
   useEffect(() => {
+    if (!analyticsAuthorized) return;
+
+    const consentScope = captureAnalyticsConsentScope();
+
+    if (!consentScope) return;
     if (
       sentRef.current
     ) {
@@ -39,8 +53,7 @@ export default function BrandViewTracker({
       return;
     }
 
-    sentRef.current =
-      true;
+    let cancelled = false;
 
     const discoverySource =
       searchParams.get(
@@ -175,16 +188,18 @@ export default function BrandViewTracker({
     void ensureAnalyticsSession()
       .then(
         (ready) => {
-          if (!ready) {
-            sentRef.current =
-              false;
-
+          if (
+            cancelled ||
+            !ready ||
+            sentRef.current ||
+            !isAnalyticsConsentScopeActive(consentScope)
+          ) {
             return;
           }
 
-          return fetch(
-            "/api/events/brand-view",
-            {
+          sentRef.current = true;
+
+          return fetchAnalyticsCookieResponse("/api/events/brand-view", {
               method:
                 "POST",
 
@@ -197,7 +212,7 @@ export default function BrandViewTracker({
                 "same-origin",
 
               keepalive:
-                true,
+                false,
 
               body:
                 JSON.stringify({
@@ -221,14 +236,12 @@ export default function BrandViewTracker({
                   entryPageNumber,
                   entryContextType,
                 }),
-            }
-          );
+            }, () => !cancelled && isAnalyticsConsentScopeActive(consentScope));
         }
       )
       .catch(
         (error) => {
-          sentRef.current =
-            false;
+          if (cancelled) return;
 
           console.error(
             "Unable to record brand view",
@@ -236,10 +249,10 @@ export default function BrandViewTracker({
           );
         }
       );
-  }, [
-    brandId,
-    searchParams,
-  ]);
+      return () => {
+      cancelled = true;
+    };
+  }, [brandId, searchParams, analyticsAuthorized]);
 
   return null;
 }

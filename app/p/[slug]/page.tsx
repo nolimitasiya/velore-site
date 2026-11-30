@@ -1,11 +1,18 @@
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 
 export default async function LegacyProductPage({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }) {
+  const access = await resolveLaunchAccess();
+
+  if (!access.allowed) {
+    redirect("/?locked=1");
+  }
+
   const { slug } = await params;
 
   const product = await prisma.product.findFirst({

@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   authenticated: true,
   findMany: vi.fn(),
+  canSend: vi.fn(),
   sendNewsletterConfirmEmail: vi.fn(),
   authWrapperCalls: 0,
 }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/marketing/newsletterReminderConsent", () => ({ canSendNewsletterReminder: mocks.canSend }));
 
 vi.mock("@/lib/auth/withAdminAuth", () => ({
   withAdminAuth: (handler: (...args: any[]) => Promise<Response>) => {
@@ -50,6 +52,7 @@ function pendingSubscriber(
   unsubscribeToken: string | null = "unsubscribe-token"
 ) {
   return {
+    id: email,
     email,
     confirmToken,
     unsubscribeToken,
@@ -61,6 +64,7 @@ describe("Bulk Admin newsletter reminder URL safety", () => {
     vi.clearAllMocks();
 
     mocks.authenticated = true;
+    mocks.canSend.mockReset().mockResolvedValue(true);
 
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv(
@@ -237,6 +241,7 @@ describe("Bulk Admin newsletter reminder URL safety", () => {
     expect(mocks.findMany).toHaveBeenCalledWith({
       where: { status: "pending" },
       select: {
+        id: true,
         email: true,
         confirmToken: true,
         unsubscribeToken: true,
@@ -348,6 +353,21 @@ describe("Bulk Admin newsletter reminder URL safety", () => {
     expect(mocks.sendNewsletterConfirmEmail).toHaveBeenCalledOnce();
   });
 
+  it("rechecks each recipient and skips an ineligible record", async () => {
+    mocks.findMany.mockResolvedValue([pendingSubscriber("first@example.com"), pendingSubscriber("second@example.com")]);
+    mocks.canSend.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const response = await POST();
+    expect(await response.json()).toEqual({ ok: true, sent: 1, failed: 1, total: 2 });
+    expect(mocks.canSend).toHaveBeenNthCalledWith(1, { id: "first@example.com", email: "first@example.com", confirmToken: "confirm-token", unsubscribeToken: "unsubscribe-token" });
+    expect(mocks.sendNewsletterConfirmEmail).toHaveBeenCalledExactlyOnceWith({ to: "second@example.com", confirmToken: "confirm-token", unsubscribeToken: "unsubscribe-token" });
+  });
+
+  it("fails closed for a recipient when final validation errors", async () => {
+    mocks.canSend.mockRejectedValue(new Error("consent read failed"));
+    expect(await (await POST()).json()).toEqual({ ok: true, sent: 0, failed: 1, total: 1 });
+    expect(mocks.sendNewsletterConfirmEmail).not.toHaveBeenCalled();
+  });
+
   it("counts an individual email failure without aborting the batch", async () => {
     mocks.findMany.mockResolvedValue([
       pendingSubscriber("first@example.com", "confirm-1", "unsub-1"),
@@ -441,3 +461,4 @@ describe("Bulk Admin newsletter reminder URL safety", () => {
     expect(mocks.findMany).not.toHaveBeenCalled();
   });
 });
+

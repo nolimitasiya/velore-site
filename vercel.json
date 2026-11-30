@@ -27,6 +27,11 @@
                   {
                       "path":  "/api/cron/newsletter-welcome",
                       "schedule":  "*/5 * * * *"
+                  },
+                  {
+                      "path":  "/api/cron/waitlist-confirmation",
+                      "schedule":  "*/5 * * * *"
                   }
               ]
 }
+

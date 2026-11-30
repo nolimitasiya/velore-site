@@ -13,6 +13,7 @@ vi.mock("./validateClaimedShopperMarketingSync", () => ({
 vi.mock("./transitionShopperMarketingSync", () => ({
   transitionShopperMarketingSync: vi.fn(),
   classifyShopperMarketingProviderOperation: vi.fn(),
+  retireUnsentNewAddressReset: vi.fn(),
 }));
 
 vi.mock("./releaseShopperMarketingSyncClaim", () => ({
@@ -43,6 +44,7 @@ import { validateClaimedShopperMarketingSync } from "./validateClaimedShopperMar
 import {
   transitionShopperMarketingSync,
   classifyShopperMarketingProviderOperation,
+  retireUnsentNewAddressReset,
 } from "./transitionShopperMarketingSync";
 import { releaseShopperMarketingSyncClaim } from "./releaseShopperMarketingSyncClaim";
 import { checkShopperMarketingProviderOrdering } from "./checkShopperMarketingProviderOrdering";
@@ -56,6 +58,7 @@ const claim = vi.mocked(claimShopperMarketingSync);
 const validate = vi.mocked(validateClaimedShopperMarketingSync);
 const transition = vi.mocked(transitionShopperMarketingSync);
 const classify = vi.mocked(classifyShopperMarketingProviderOperation);
+const retireReset = vi.mocked(retireUnsentNewAddressReset);
 const release = vi.mocked(releaseShopperMarketingSyncClaim);
 const ordering = vi.mocked(checkShopperMarketingProviderOrdering);
 const submit = vi.mocked(submitShopperMarketingConsentToKlaviyo);
@@ -379,6 +382,9 @@ describe("Provider classification safety", () => {
       newsletterSubscriber: {
         count: vi.fn().mockResolvedValue(0),
       },
+      waitlistSubscriber: {
+        count: vi.fn().mockResolvedValue(0),
+      },
     };
 
     readConsent.mockResolvedValue({
@@ -421,6 +427,9 @@ describe("Provider classification safety", () => {
       newsletterSubscriber: {
         count: vi.fn().mockResolvedValue(1),
       },
+      waitlistSubscriber: {
+        count: vi.fn().mockResolvedValue(0),
+      },
     };
 
     readConsent.mockResolvedValue({
@@ -452,10 +461,14 @@ describe("Provider classification safety", () => {
 });
 describe("Klaviyo unsubscribe membership safety", () => {
   const newsletterCount = vi.fn();
+  const waitlistCount = vi.fn();
 
   const db = {
     newsletterSubscriber: {
       count: newsletterCount,
+    },
+    waitlistSubscriber: {
+      count: waitlistCount,
     },
   } as never;
   beforeEach(() => {
@@ -484,6 +497,7 @@ describe("Klaviyo unsubscribe membership safety", () => {
     readMembership.mockResolvedValue("MEMBER");
     removeFromList.mockResolvedValue();
     newsletterCount.mockResolvedValue(0);
+    waitlistCount.mockResolvedValue(0);
 
     submit.mockResolvedValue({
       status: "SUBMITTED_WITH_JOB_ID",
@@ -569,7 +583,7 @@ describe("Klaviyo unsubscribe membership safety", () => {
   });
 
   it("removes shopper-list membership while preserving confirmed newsletter consent", async () => {
-    newsletterCount.mockResolvedValueOnce(1);
+    newsletterCount.mockResolvedValue(1);
     removeFromList.mockResolvedValueOnce();
 
     const result = await processOneShopperMarketingSync(
@@ -583,6 +597,8 @@ describe("Klaviyo unsubscribe membership safety", () => {
     });
 
     expect(readMembership).toHaveBeenCalledWith("test-profile-id");
+    expect(validate).toHaveBeenCalledTimes(2);
+    expect(validate.mock.invocationCallOrder[1]).toBeLessThan(removeFromList.mock.invocationCallOrder[0]);
     expect(removeFromList).toHaveBeenCalledExactlyOnceWith({
       profileId: "test-profile-id",
     });
@@ -596,7 +612,7 @@ describe("Klaviyo unsubscribe membership safety", () => {
   });
 
   it("quarantines uncertain shopper-list removal outcomes", async () => {
-    newsletterCount.mockResolvedValueOnce(1);
+    newsletterCount.mockResolvedValue(1);
     removeFromList.mockRejectedValueOnce(
       new Error("Simulated Klaviyo removal failure")
     );
@@ -616,7 +632,7 @@ describe("Klaviyo unsubscribe membership safety", () => {
   });
 
   it("blocks shopper-list removal when membership cannot be verified", async () => {
-    newsletterCount.mockResolvedValueOnce(1);
+    newsletterCount.mockResolvedValue(1);
     readMembership.mockResolvedValueOnce("UNKNOWN");
 
     const result = await processOneShopperMarketingSync(
@@ -642,12 +658,88 @@ describe("Klaviyo unsubscribe membership safety", () => {
     );
 
     expect(result.status).toBe("SUBMITTED");
-    expect(newsletterCount).toHaveBeenCalledTimes(1);
+    expect(newsletterCount).toHaveBeenCalledTimes(2);
+    expect(waitlistCount).toHaveBeenCalledTimes(2);
     expect(readMembership).toHaveBeenCalledWith("test-profile-id");
     expect(submit).toHaveBeenCalledWith({
       email: operation.email,
       action: "UNSUBSCRIBE",
     });
+  });
+
+  it("does not remove shopper-list membership when renewed consent supersedes the claim", async () => {
+    newsletterCount.mockResolvedValue(1);
+    validate.mockResolvedValueOnce({ status: "READY", reason: "CURRENT_CONSENT" });
+    validate.mockResolvedValueOnce({ status: "SUPERSEDED", reason: "CONSENT_VERSION_CHANGED" } as never);
+
+    const result = await processOneShopperMarketingSync(db, { enableProviderSubmission: true });
+    expect(result).toEqual({ status: "SUPERSEDED" });
+    expect(validate).toHaveBeenCalledTimes(2);
+    expect(transition).toHaveBeenCalledWith(db, operation.id, operation.claimToken, { status: "SUPERSEDED" });
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("does not remove shopper-list membership when the final claim is invalid (release result: %s)", async (released) => {
+    newsletterCount.mockResolvedValue(1);
+    validate.mockResolvedValueOnce({ status: "READY", reason: "CURRENT_CONSENT" });
+    validate.mockResolvedValueOnce({ status: "INVALID_CLAIM", reason: "TOKEN_MISMATCH" });
+    // This suite resets all mocks in its own beforeEach. Explicitly exercise
+    // both outcomes of the conditional release, including a stale token.
+    release.mockResolvedValueOnce(released);
+
+    const result = await processOneShopperMarketingSync(db, { enableProviderSubmission: true });
+    expect(result).toEqual(released
+      ? { status: "INVALID_CLAIM", reason: "TOKEN_MISMATCH" }
+      : { status: "TRANSITION_CONFLICT" });
+    expect(release).toHaveBeenCalledExactlyOnceWith(db, operation.id, operation.claimToken);
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("does not remove shopper-list membership when final validation blocks ownership", async () => {
+    newsletterCount.mockResolvedValue(1);
+    validate.mockResolvedValueOnce({ status: "READY", reason: "CURRENT_CONSENT" });
+    validate.mockResolvedValueOnce({ status: "BLOCKED", reason: "CONSENT_REVIEW_REQUIRED" } as never);
+
+    const result = await processOneShopperMarketingSync(db, { enableProviderSubmission: true });
+    expect(result).toEqual({ status: "BLOCKED", reason: "CONSENT_REVIEW_REQUIRED" });
+    expect(transition).toHaveBeenCalledWith(db, operation.id, operation.claimToken, {
+      status: "UNKNOWN", error: "Final validation blocked: CONSENT_REVIEW_REQUIRED",
+    });
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each(["newsletter", "waitlist"])("blocks global unsubscribe when a %s record appears during provider reads", async (source) => {
+    const count = source === "newsletter" ? newsletterCount : waitlistCount;
+    count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+
+    const result = await processOneShopperMarketingSync(db, { enableProviderSubmission: true });
+    expect(result).toEqual({ status: "BLOCKED", reason: "WITHDRAWAL_OWNERSHIP_CHANGED" });
+    expect(readMembership).toHaveBeenCalledWith("test-profile-id");
+    expect(transition).toHaveBeenCalledWith(db, operation.id, operation.claimToken, {
+      status: "UNKNOWN", error: "Final withdrawal ownership check blocked: WITHDRAWAL_OWNERSHIP_CHANGED",
+    });
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks list removal when the newsletter subscription disappears during provider reads", async () => {
+    newsletterCount.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    const result = await processOneShopperMarketingSync(db, { enableProviderSubmission: true });
+    expect(result).toEqual({ status: "BLOCKED", reason: "WITHDRAWAL_OWNERSHIP_CHANGED" });
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each(["newsletter", "waitlist"])("blocks provider mutation when final %s lookup fails", async (source) => {
+    const count = source === "newsletter" ? newsletterCount : waitlistCount;
+    count.mockResolvedValueOnce(0).mockRejectedValueOnce(new Error("Final ownership lookup failed"));
+    const result = await processOneShopperMarketingSync(db, { enableProviderSubmission: true });
+    expect(result).toEqual({ status: "BLOCKED", reason: "WITHDRAWAL_OWNERSHIP_LOOKUP_FAILED" });
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it("blocks unsubscribe when newsletter ownership lookup fails", async () => {
@@ -666,6 +758,280 @@ describe("Klaviyo unsubscribe membership safety", () => {
     });
 
     expect(readConsent).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+describe("Waitlist ownership protection", () => {
+  const newsletterCount = vi.fn();
+  const waitlistCount = vi.fn();
+
+  const db = {
+    newsletterSubscriber: {
+      count: newsletterCount,
+    },
+    waitlistSubscriber: {
+      count: waitlistCount,
+    },
+  };
+
+  beforeEach(() => {
+    newsletterCount.mockReset();
+    waitlistCount.mockReset();
+
+    newsletterCount.mockResolvedValue(0);
+    waitlistCount.mockResolvedValue(0);
+
+    claim.mockResolvedValue({
+      ...operation,
+      desiredConsent: false,
+      reason: "ACCOUNT_OPT_OUT",
+    } as never);
+
+    readConsent.mockResolvedValue({
+      profileId: "test-profile-id",
+      state: "SUBSCRIBED",
+    } as never);
+
+    readMembership.mockResolvedValue("MEMBER");
+  });
+
+  it("blocks global unsubscribe when a waitlist record exists", async () => {
+    waitlistCount.mockResolvedValue(1);
+
+    const result = await processOneShopperMarketingSync(
+      db as never,
+      { enableProviderSubmission: true }
+    );
+
+    expect(result).toEqual({
+      status: "BLOCKED",
+      reason: "WAITLIST_OWNERSHIP_REVIEW_REQUIRED",
+    });
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(removeFromList).not.toHaveBeenCalled();
+  });
+
+  it("blocks provider submission when the waitlist lookup fails", async () => {
+    waitlistCount.mockRejectedValueOnce(
+      new Error("Simulated database lookup failure")
+    );
+
+    const result = await processOneShopperMarketingSync(
+      db as never,
+      { enableProviderSubmission: true }
+    );
+
+    expect(result).toEqual({
+      status: "BLOCKED",
+      reason: "WAITLIST_OWNERSHIP_LOOKUP_FAILED",
+    });
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(removeFromList).not.toHaveBeenCalled();
+  });
+
+  it("preserves confirmed newsletter consent when a waitlist record also exists", async () => {
+    newsletterCount.mockResolvedValue(1);
+    waitlistCount.mockResolvedValue(1);
+
+    const result = await processOneShopperMarketingSync(
+      db as never,
+      { enableProviderSubmission: true }
+    );
+
+    expect(result).toEqual({
+      status: "UNKNOWN",
+      reason: "SHOPPER_LIST_REMOVAL_RECONCILIATION_REQUIRED",
+    });
+
+    expect(removeFromList).toHaveBeenCalledWith({
+      profileId: "test-profile-id",
+    });
+
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe("Historical address provider ownership", () => {
+  function historicalFixture() {
+    claim.mockResolvedValue({ ...operation, reason: "EMAIL_CHANGE_OLD_ADDRESS", desiredConsent: false });
+    const priorEvidence = { providerJobId: "verified-prior-job", consentVersion: 1,
+      reason: "ACCOUNT_OPT_IN", desiredConsent: true, status: "APPLIED",
+      providerOperationType: "SUBSCRIBE", appliedAt: new Date("2026-11-01T00:00:00Z") };
+    const prior = vi.fn().mockResolvedValue(priorEvidence);
+    const history = vi.fn().mockImplementation(async ({ where }) =>
+      where.reason === "EMAIL_CHANGE_NEW_ADDRESS" ? 1 : 0);
+    const owners = vi.fn().mockResolvedValue(0);
+    const newsletters = vi.fn().mockResolvedValue(0);
+    const waitlist = vi.fn().mockResolvedValue(0);
+    const db = {
+      shopperMarketingConsentSync: { findFirst: prior, count: history },
+      shopper: { count: owners },
+      newsletterSubscriber: { count: newsletters },
+      waitlistSubscriber: { count: waitlist },
+    };
+    readConsent.mockResolvedValue({ state: "SUBSCRIBED", profileId: "historical-profile" });
+    readMembership.mockResolvedValue("MEMBER");
+    return { db: db as never, prior, priorEvidence, history, owners, newsletters, waitlist };
+  }
+  const enabled = { enableProviderSubmission: true, enableHistoricalProviderSubmission: true };
+
+  it("does not enable historical provider submission by default", async () => {
+    const { db } = historicalFixture();
+    expect(await processOneShopperMarketingSync(db, { enableProviderSubmission: true }))
+      .toEqual({ status: "READY_NOT_SUBMITTED" });
+    expect(readConsent).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("requires a prior applied verified opt-in and a paired new-address reset", async () => {
+    const { db, prior, priorEvidence, history } = historicalFixture();
+    prior.mockResolvedValue(null);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "OLD_ADDRESS_OWNERSHIP_REVIEW" });
+    expect(prior).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ shopperId: operation.shopperId, consentVersion: { lt: operation.consentVersion } }), orderBy: [{ consentVersion: "desc" }, { createdAt: "desc" }] }));
+    prior.mockResolvedValue({ ...priorEvidence, reason: "ACCOUNT_OPT_OUT", desiredConsent: false });
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "OLD_ADDRESS_OWNERSHIP_REVIEW" });
+    prior.mockResolvedValue(priorEvidence);
+    history.mockResolvedValue(0);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "OLD_ADDRESS_OWNERSHIP_REVIEW" });
+    expect(readConsent).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks an address with a current shopper owner", async () => {
+    const { db, owners } = historicalFixture();
+    owners.mockResolvedValue(1);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "OLD_ADDRESS_OWNERSHIP_CONFLICT" });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks conflicting historical ownership or a later operation for the same email", async () => {
+    const { db, history } = historicalFixture();
+    history.mockImplementation(async ({ where }) => where.reason === "EMAIL_CHANGE_NEW_ADDRESS" || where.shopperId?.not ? 1 : 0);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "OLD_ADDRESS_OWNERSHIP_CONFLICT" });
+    history.mockImplementation(async ({ where }) => where.reason === "EMAIL_CHANGE_NEW_ADDRESS" || where.consentVersion?.gte ? 1 : 0);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "OLD_ADDRESS_OWNERSHIP_CONFLICT" });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("preserves separate newsletter consent using only shopper-list removal", async () => {
+    const { db, newsletters } = historicalFixture();
+    newsletters.mockResolvedValue(1);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "UNKNOWN", reason: "SHOPPER_LIST_REMOVAL_RECONCILIATION_REQUIRED" });
+    expect(classify).toHaveBeenCalledExactlyOnceWith(db, operation.id, operation.claimToken, "REMOVE_FROM_SHOPPER_LIST");
+    expect(removeFromList).toHaveBeenCalledExactlyOnceWith({ profileId: "historical-profile" });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("limits historical waitlist-only addresses to shopper-list removal", async () => {
+    const { db, waitlist } = historicalFixture();
+    waitlist.mockResolvedValue(1);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "UNKNOWN", reason: "SHOPPER_LIST_REMOVAL_RECONCILIATION_REQUIRED" });
+    expect(removeFromList).toHaveBeenCalledExactlyOnceWith({ profileId: "historical-profile" });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("limits an unsubscribed historical newsletter record to shopper-list removal", async () => {
+    const { db, newsletters } = historicalFixture();
+    newsletters.mockImplementation(async ({ where }) => where.status === "subscribed" ? 0 : 1);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "UNKNOWN", reason: "SHOPPER_LIST_REMOVAL_RECONCILIATION_REQUIRED" });
+    expect(removeFromList).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("does not contact the provider for a shared historical address without explicit enablement", async () => {
+    const { db, waitlist } = historicalFixture();
+    waitlist.mockResolvedValue(1);
+    expect(await processOneShopperMarketingSync(db, { enableProviderSubmission: true })).toEqual({ status: "READY_NOT_SUBMITTED" });
+    expect(readConsent).not.toHaveBeenCalled();
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks historical list removal if provider membership is not verified", async () => {
+    const { db, waitlist } = historicalFixture();
+    waitlist.mockResolvedValue(1);
+    readMembership.mockResolvedValue("NOT_MEMBER");
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "SHOPPER_LIST_MEMBERSHIP_UNVERIFIED" });
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks historical withdrawal when a separate newsletter appears before global submission", async () => {
+    const { db, newsletters } = historicalFixture();
+    newsletters.mockImplementation(async ({ where }) => where.status === "subscribed" ? 0 : 1);
+    newsletters.mockResolvedValueOnce(0);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "OLD_ADDRESS_SHARED_SUBSCRIPTION_CHANGED" });
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks historical list removal if the separate-record count changes after classification", async () => {
+    const { db, newsletters } = historicalFixture();
+    newsletters.mockImplementation(async ({ where }) => where.status === "subscribed" ? 0 : 2);
+    newsletters.mockResolvedValueOnce(1);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "OLD_ADDRESS_SHARED_SUBSCRIPTION_CHANGED" });
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("fails closed on historical ownership lookup failure", async () => {
+    const { db, prior } = historicalFixture();
+    prior.mockRejectedValue(new Error("mock unavailable"));
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "OLD_ADDRESS_OWNERSHIP_LOOKUP_FAILED" });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("submits only the historical email with explicit test enablement and complete evidence", async () => {
+    const { db, prior, owners } = historicalFixture();
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "SUBMITTED", providerJobId: "test-provider-job" });
+    expect(prior).toHaveBeenCalledTimes(2);
+    expect(owners).toHaveBeenCalledTimes(2);
+    expect(ordering).toHaveBeenCalledTimes(2);
+    expect(submit).toHaveBeenCalledExactlyOnceWith({ email: operation.email, action: "UNSUBSCRIBE" });
+  });
+
+  it("blocks when historical ownership changes after the initial check", async () => {
+    const { db, owners } = historicalFixture();
+    owners.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "OLD_ADDRESS_OWNERSHIP_CONFLICT" });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks when an unresolved provider operation appears before submission", async () => {
+    const { db } = historicalFixture();
+    ordering.mockResolvedValueOnce({ status: "CLEAR" }).mockResolvedValueOnce({ status: "BLOCKED", reason: "EMAIL_OPERATION_UNRESOLVED" });
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "BLOCKED", reason: "EMAIL_OPERATION_UNRESOLVED" });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("retires a proven unsent new-address reset without any provider request", async () => {
+    claim.mockResolvedValue({ ...operation, reason: "EMAIL_CHANGE_NEW_ADDRESS", desiredConsent: false });
+    retireReset.mockResolvedValueOnce(true);
+    const db = {} as never;
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({ status: "SUPERSEDED" });
+    expect(retireReset).toHaveBeenCalledExactlyOnceWith(db, operation.id, operation.claimToken);
+    expect(transition).not.toHaveBeenCalled();
+    expect(readConsent).not.toHaveBeenCalled();
+    expect(readMembership).not.toHaveBeenCalled();
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("does not retire a malformed reset requesting opt-in", async () => {
+    claim.mockResolvedValue({ ...operation, reason: "EMAIL_CHANGE_NEW_ADDRESS", desiredConsent: true });
+    expect(await processOneShopperMarketingSync({} as never, enabled)).toEqual({ status: "BLOCKED", reason: "NEW_ADDRESS_RESET_REVIEW_REQUIRED" });
+    expect(retireReset).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("never treats an unretirable new-address reset as provider withdrawal authority", async () => {
+    retireReset.mockResolvedValueOnce(false);
+    claim.mockResolvedValue({ ...operation, reason: "EMAIL_CHANGE_NEW_ADDRESS", desiredConsent: false });
+    expect(await processOneShopperMarketingSync({} as never, enabled)).toEqual({ status: "BLOCKED", reason: "NEW_ADDRESS_RESET_REVIEW_REQUIRED" });
+    expect(readConsent).not.toHaveBeenCalled();
+    expect(removeFromList).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
   });
 });

@@ -125,8 +125,8 @@ model Brand {
   coverImageUrl         String?
   coverImageFocalX      Float          @default(50)
   coverImageFocalY      Float          @default(50)
-  shippingDomestic      String? // e.g. "2–4 working days"
-  shippingInternational String? // e.g. "1–3 weeks"
+  shippingDomestic      String? // e.g. "2â€“4 working days"
+  shippingInternational String? // e.g. "1â€“3 weeks"
   returnWindowDays      Int? // e.g. 14
   returnsPaidBy         ReturnsPaidBy?
 
@@ -197,7 +197,7 @@ model Brand {
   // ---------------------------
   featureBookings   FeatureBooking[]
   styleFeedPosts    StyleFeedPost[]
-  // ✅ ADD THESE (opposite relations)
+  // âœ… ADD THESE (opposite relations)
   affiliateClicks   AffiliateClick[]
   affiliateEarnings AffiliateEarning[]
   analyticsEvents   AnalyticsEvent[]
@@ -384,6 +384,10 @@ model NewsletterSubscriber {
   unsubscribeToken String?   @unique
   unsubscribedAt   DateTime?
   countryCode      String?   @db.Char(2)
+  ownerShopperId String? @db.Uuid
+  pendingOwnerShopperId String? @db.Uuid
+  pendingOwnerShopper Shopper? @relation("PendingNewsletterOwner", fields: [pendingOwnerShopperId], references: [id], onDelete: SetNull)
+  ownerShopper Shopper? @relation(fields: [ownerShopperId], references: [id], onDelete: SetNull)
   welcomeEvents    NewsletterWelcomeEvent[]
 }
 
@@ -485,6 +489,7 @@ model BrandApplication {
   @@index([status, createdAt])
   @@index([email])
   @@index([platformHosted])
+
   @@index([acquisitionSource, createdAt])
   @@index([acquisitionCampaign, createdAt])
 }
@@ -1161,6 +1166,26 @@ model WaitlistSubscriber {
   landingPath         String?
   referrer            String?
 
+  linkedShopperId String? @unique @db.Uuid
+  linkedShopper Shopper? @relation(fields: [linkedShopperId], references: [id], onDelete: SetNull)
+  linkedAt DateTime?
+
+  // Waitlist communication withdrawal; independent of invitation eligibility.
+  marketingWithdrawnAt DateTime?
+  // Durable intent for one scoped provider removal; observation is not flow completion.
+  marketingRemovalAttemptedAt DateTime?
+  marketingRemovalProfileId String?
+  marketingRemovalListId String?
+  marketingRemovalObservedAt DateTime?
+  // One-time waitlist confirmation, queued only at new registration.
+  confirmationQueuedAt DateTime?
+  confirmationAttemptedAt DateTime?
+  confirmationAcceptedAt DateTime?
+  confirmationProviderMessageId String?
+  confirmationCancelledAt DateTime?
+
+  invitations WaitlistInvitation[]
+
   @@index([acquisitionSource, createdAt])
   @@index([acquisitionCampaign, createdAt])
 }
@@ -1286,7 +1311,7 @@ model TaxonomyRequest {
   reason            String?
   createdAt         DateTime              @default(now())
   reviewedAt        DateTime?
-  reviewedByAdminId String? // ✅ add this back
+  reviewedByAdminId String? // âœ… add this back
   reviewedByAdmin   AdminUser?            @relation("TaxonomyReviewedBy", fields: [reviewedByAdminId], references: [id])
   reviewNote        String?
   productTypes      ProductType[]         @default([])
@@ -1874,6 +1899,9 @@ model Shopper {
   feedbackSubmissions FeedbackSubmission[]
   marketingEvents ShopperMarketingEvent[]
   marketingConsentSyncs ShopperMarketingConsentSync[]
+  ownedNewsletterSubscriptions NewsletterSubscriber[]
+  pendingNewsletterSubscriptions NewsletterSubscriber[] @relation("PendingNewsletterOwner")
+  linkedWaitlist WaitlistSubscriber?
 }
 
 model ShopperEmailVerification {
@@ -2016,7 +2044,7 @@ model AdminTodo {
 
 model WellnessJournalEntry {
   id        String   @id @default(cuid())
-  date      String // ISO date string "YYYY-MM-DD" — one entry per day
+  date      String // ISO date string "YYYY-MM-DD" â€” one entry per day
   text      String   @db.Text
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -2887,3 +2915,26 @@ enum ShopperMarketingProviderOperationType {
   UNSUBSCRIBE
   REMOVE_FROM_SHOPPER_LIST
 }
+
+model WaitlistInvitation {
+  id String @id @default(cuid())
+
+  waitlistSubscriberId String @db.Uuid
+  waitlistSubscriber WaitlistSubscriber @relation(fields: [waitlistSubscriberId], references: [id], onDelete: Cascade)
+
+  tokenHash String @unique
+
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  sentAt DateTime?
+  redeemedAt DateTime?
+  revokedAt DateTime?
+
+  shopperId String? @db.Uuid
+
+  @@index([waitlistSubscriberId, createdAt])
+  @@index([expiresAt])
+  @@index([shopperId])
+}
+

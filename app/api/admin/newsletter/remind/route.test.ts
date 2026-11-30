@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdminSession: vi.fn(),
+  isBlocked: vi.fn(),
+  canSend: vi.fn(),
   findUnique: vi.fn(),
   update: vi.fn(),
   transaction: vi.fn(),
@@ -11,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/marketing/newsletterReminderConsent", () => ({ isNewsletterReminderBlocked: mocks.isBlocked, canSendNewsletterReminder: mocks.canSend }));
 
 vi.mock("@/lib/auth/AdminSession", () => ({
   requireAdminSession: mocks.requireAdminSession,
@@ -72,6 +75,8 @@ describe("Individual Admin newsletter reminder URL safety", () => {
     mocks.requireAdminSession.mockResolvedValue({
       id: "admin-1",
     });
+    mocks.isBlocked.mockReset().mockResolvedValue(false);
+    mocks.canSend.mockReset().mockResolvedValue(true);
 
     mocks.findUnique.mockResolvedValue({
       id: "subscriber-1",
@@ -482,6 +487,8 @@ describe("Admin newsletter reminder transaction security", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     mocks.requireAdminSession.mockResolvedValue({ id: "admin-1" });
+    mocks.isBlocked.mockReset().mockResolvedValue(false);
+    mocks.canSend.mockReset().mockResolvedValue(true);
 
     mocks.findUnique.mockResolvedValue({
       id: "subscriber-1",
@@ -639,6 +646,27 @@ describe("Admin newsletter reminder transaction security", () => {
 
     expect(response.status).toBe(500);
     expect(mocks.update).toHaveBeenCalledOnce();
+    expect(mocks.sendNewsletterConfirmEmail).not.toHaveBeenCalled();
+  });
+
+  it("blocks explicit account withdrawal before generating a token", async () => {
+    mocks.isBlocked.mockResolvedValue(true);
+    expect((await POST(request())).status).toBe(409);
+    expectNoMutationOrEmail();
+    expect(mocks.canSend).not.toHaveBeenCalled();
+  });
+
+  it("does not dispatch when the final recheck rejects eligibility", async () => {
+    mocks.canSend.mockResolvedValue(false);
+    expect((await POST(request())).status).toBe(409);
+    expect(mocks.sendNewsletterConfirmEmail).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the final consent read fails", async () => {
+    mocks.canSend.mockRejectedValue(new Error("private database detail"));
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ ok: false, error: "Unable to send reminder" });
     expect(mocks.sendNewsletterConfirmEmail).not.toHaveBeenCalled();
   });
 

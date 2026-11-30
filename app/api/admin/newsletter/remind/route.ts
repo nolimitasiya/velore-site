@@ -7,6 +7,7 @@ import { lockNewsletterEmail } from "@/lib/marketing/lockNewsletterEmail";
 import { requireAdminSession } from "@/lib/auth/AdminSession";
 import { sendNewsletterConfirmEmail } from "@/lib/resend/templates/marketing/newsletterConfirm";
 import { getSiteBaseUrl } from "@/lib/config/siteUrl";
+import { isNewsletterReminderBlocked, canSendNewsletterReminder } from "@/lib/marketing/newsletterReminderConsent";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -95,6 +96,10 @@ export async function POST(req: Request) {
           return { status: "MISSING_UNSUB_TOKEN" as const };
         }
 
+        if (await isNewsletterReminderBlocked(tx, subscriber.email)) {
+          return { status: "CONSENT_BLOCKED" as const };
+        }
+
         const confirmToken =
           subscriber.confirmToken ??
           crypto.randomBytes(24).toString("hex");
@@ -108,6 +113,7 @@ export async function POST(req: Request) {
 
         return {
           status: "READY" as const,
+          id: subscriber.id,
           email: subscriber.email,
           confirmToken,
           unsubscribeToken: subscriber.unsubscribeToken,
@@ -141,6 +147,10 @@ export async function POST(req: Request) {
       );
     }
 
+    if (result.status === "CONSENT_BLOCKED" || !(await canSendNewsletterReminder(result))) {
+      return NextResponse.json({ ok: false, error: "Reminder no longer eligible" }, { status: 409 });
+    }
+
     await sendNewsletterConfirmEmail({
       to: result.email,
       confirmToken: result.confirmToken,
@@ -153,7 +163,7 @@ export async function POST(req: Request) {
     const status = message === "UNAUTHENTICATED" ? 401 : 500;
 
     return NextResponse.json(
-      { ok: false, error: message },
+      { ok: false, error: status === 401 ? "Unauthorized" : "Unable to send reminder" },
       { status }
     );
   }

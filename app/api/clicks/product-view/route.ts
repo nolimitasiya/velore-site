@@ -1,5 +1,9 @@
+import { hasServerAnalyticsConsent } from "@/lib/analytics/serverConsent";
+import { canUseOptionalAnalytics } from "@/lib/analytics/launchPhasePolicy";
 import { NextRequest, NextResponse } from "next/server";
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import { prisma } from "@/lib/prisma";
+import { checkAnalyticsRateLimit } from "@/lib/security/analyticsRateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,10 +30,52 @@ function pickHeader(req: NextRequest, keys: string[]) {
 const BOT_PATTERN = /googlebot|bingbot|slurp|duckduckbot|baiduspider|yandexbot|facebookexternalhit|linkedinbot|twitterbot/i;
 
 export async function POST(req: NextRequest) {
+  const launchAccess = await resolveLaunchAccess();
+
+  if (!launchAccess.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Launch access required",
+      },
+      { status: 403 }
+    );
+  }
+
+  if (
+    !canUseOptionalAnalytics(
+      launchAccess.phase,
+      launchAccess.allowed,
+    ) ||
+    !hasServerAnalyticsConsent(req)
+  ) {
+    return NextResponse.json({
+      ok: true,
+      skipped: true,
+    });
+  }
+
+
+
   try {
     const ua = req.headers.get("user-agent") ?? "";
     if (BOT_PATTERN.test(ua)) {
       return NextResponse.json({ ok: true, skipped: true });
+    }
+
+    const analyticsLimit = await checkAnalyticsRateLimit(
+      req,
+      "product-view",
+    );
+
+    if (analyticsLimit.status === "BLOCKED") {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Too many requests",
+        },
+        { status: 429 },
+      );
     }
 
     const body = await req.json().catch(() => ({}));
@@ -41,11 +87,25 @@ export async function POST(req: NextRequest) {
 
     const product = await prisma.product.findUnique({
       where: { id: productId },
-      select: { id: true, brandId: true },
+      select: {
+        id: true,
+        brandId: true,
+        status: true,
+        isActive: true,
+        publishedAt: true,
+      },
     });
 
-    if (!product) {
-      return NextResponse.json({ ok: false, error: "Product not found" }, { status: 404 });
+    if (
+      !product ||
+      product.status !== "APPROVED" ||
+      !product.isActive ||
+      !product.publishedAt
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "Product unavailable" },
+        { status: 404 },
+      );
     }
 
     const countryCode = normalizeCountryCode(

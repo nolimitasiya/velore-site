@@ -1,6 +1,7 @@
 // C:\Users\Asiya\projects\dalra\app\api\brand-apply\route.ts
 import { NextRequest, NextResponse,} from "next/server";import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { isServerOptionalAnalyticsAuthorized } from "@/lib/analytics/serverAnalyticsAuthorization";
 import {  ANALYTICS_SESSION_COOKIE,} from "@/lib/analytics/session";
 import { Resend } from "resend";
 import { sendBrandApplicationToKlaviyo } from "@/lib/klaviyo/brandApplication";
@@ -78,10 +79,12 @@ export async function POST(req: NextRequest) {
  * in an unattributed application.
  */
 const analyticsSessionId =
-  req.cookies
-    .get(ANALYTICS_SESSION_COOKIE)
-    ?.value
-    ?.trim() || null;
+  (await isServerOptionalAnalyticsAuthorized(req))
+    ? req.cookies
+        .get(ANALYTICS_SESSION_COOKIE)
+        ?.value
+        ?.trim() || null
+    : null;
 
 let analyticsSession: {
   id: string;
@@ -143,7 +146,7 @@ const created =
 
       
       // ✅ Acquisition attribution
-      analyticsSessionId: analyticsSessionId,
+      analyticsSessionId: analyticsSession?.id ?? null,
       acquisitionSource: analyticsSession?.acquisitionSource ?? null,
       acquisitionMedium: analyticsSession?.acquisitionMedium ?? null,
       acquisitionCampaign: analyticsSession?.acquisitionCampaign ?? null,

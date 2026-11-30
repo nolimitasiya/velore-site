@@ -2,21 +2,45 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { hasClientAnalyticsConsent } from "@/lib/analytics/clientConsent";
+import { ANALYTICS_COOKIE_RESPONSE_LOCK } from "@/lib/analytics/clientAnalyticsCookieBarrier";
+import { readAnalyticsConsentRevision } from "@/lib/analytics/clientConsentSync";
 
 type RedirectClientProps = {
   productId: string;
   brandName: string;
   trackingQuery: string;
+  analyticsEligible?: boolean;
 };
 
 export default function RedirectClient({
   productId,
   brandName,
   trackingQuery,
+  analyticsEligible = false,
 }: RedirectClientProps) {
   const hasStarted = useRef(false);
+  const mountedRef = useRef(false);
+  const analyticsEligibleRef = useRef(analyticsEligible);
+  analyticsEligibleRef.current = analyticsEligible;
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+
+      if (redirectTimerRef.current !== null) {
+        clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (hasStarted.current) {
@@ -25,26 +49,73 @@ export default function RedirectClient({
 
     hasStarted.current = true;
 
-    let redirectTimer: ReturnType<typeof setTimeout> | null =
-      null;
 
     async function recordClickAndRedirect() {
       try {
-        const endpoint = trackingQuery
-          ? `/api/out/${productId}?${trackingQuery}`
-          : `/api/out/${productId}`;
+        // One dispatch only. A functional fallback is safe only before a
+        // coordinated request has been sent, never after a network failure.
+        const endpoint = `/api/out/${productId}`;
+        let response: Response | null = null;
+        let dispatched = false;
+        if (analyticsEligible === true && hasClientAnalyticsConsent()) {
+          const revision = readAnalyticsConsentRevision();
+          if (revision !== null) {
+            try {
+              const locks = window.navigator.locks;
+              if (locks && typeof locks.request === "function") {
+                response = await locks.request(
+                  ANALYTICS_COOKIE_RESPONSE_LOCK,
+                  { mode: "shared", ifAvailable: true },
+                  async (lock) => {
+                    if (!lock || !mountedRef.current || !analyticsEligibleRef.current ||
+                        !hasClientAnalyticsConsent() || readAnalyticsConsentRevision() !== revision) {
+                      return null;
+                    }
+                    dispatched = true;
+                    // Retain the destination response after withdrawal, but
+                    // hold the shared lock until its cookie headers arrive.
+                    return fetch(trackingQuery ? `${endpoint}?${trackingQuery}` : endpoint, {
+                      method: "POST",
+                      credentials: "same-origin",
+                      cache: "no-store",
+                      headers: { "x-vc-outbound-analytics": "coordinated" },
+                      keepalive: false,
+                      redirect: "error",
+                    });
+                  },
+                );
+              }
+            } catch (error) {
+              if (dispatched) throw error;
+            }
+          }
+        }
 
-        const response = await fetch(endpoint, {
-          method: "POST",
-          credentials: "same-origin",
-          cache: "no-store",
-        });
+        if (!response) {
+          if (!mountedRef.current) return;
+          if (dispatched) throw new Error("Outbound response unavailable");
+          // No opt-in header: the server must not run optional analytics,
+          // even if the browser still sends an accepted consent cookie.
+          response = await fetch(endpoint, {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+          });
+        }
+
+        if (!mountedRef.current) {
+          return;
+        }
 
         if (!response.ok) {
           throw new Error("Unable to open this brand.");
         }
 
         const responseText = await response.text();
+
+        if (!mountedRef.current) {
+          return;
+        }
 
 if (!response.ok) {
   console.error("API response:", {
@@ -76,10 +147,24 @@ if (!data.destinationUrl) {
   throw new Error("Destination URL is missing.");
 }
 
-        redirectTimer = setTimeout(() => {
+        if (!mountedRef.current) {
+          return;
+        }
+
+        redirectTimerRef.current = setTimeout(() => {
+          redirectTimerRef.current = null;
+
+          if (!mountedRef.current) {
+            return;
+          }
+
           window.location.replace(data.destinationUrl!);
         }, 1600);
       } catch (error) {
+        if (!mountedRef.current) {
+          return;
+        }
+
         console.error("Outbound redirect failed", error);
 
         setError(
@@ -90,12 +175,7 @@ if (!data.destinationUrl) {
 
     void recordClickAndRedirect();
 
-    return () => {
-      if (redirectTimer) {
-        clearTimeout(redirectTimer);
-      }
-    };
-  }, [productId, trackingQuery]);
+  }, [productId, trackingQuery, analyticsEligible]);
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#faf9f7] px-6">

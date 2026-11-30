@@ -1,0 +1,1 @@
+ALTER TABLE "WaitlistSubscriber" ADD COLUMN "confirmationQueuedAt" TIMESTAMP(3), ADD COLUMN "confirmationAttemptedAt" TIMESTAMP(3), ADD COLUMN "confirmationAcceptedAt" TIMESTAMP(3), ADD COLUMN "confirmationProviderMessageId" TEXT, ADD COLUMN "confirmationCancelledAt" TIMESTAMP(3);

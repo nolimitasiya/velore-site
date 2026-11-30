@@ -2,6 +2,8 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import { prisma } from "@/lib/prisma";
+import { redirect } from "next/navigation";
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import SiteShell from "@/components/SiteShell";
 import { ProductRow, type StorefrontProduct } from "@/components/ProductRow";
 import StorefrontFilters from "@/components/StorefrontFilters";
@@ -52,6 +54,11 @@ export default async function BrandPage({
   params: Promise<{ slug: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const access = await resolveLaunchAccess();
+
+  if (!access.allowed) {
+    redirect("/?locked=1");
+  }
   const { slug } = await params;
   const sp = await searchParams;
 

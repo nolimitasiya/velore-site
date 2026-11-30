@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import CookieSettings from "@/components/CookieSettings";
 import {
   usePathname,
   useRouter,
@@ -403,7 +404,8 @@ export default function AccountShell({
 
       <footer className="pb-6 text-center text-[11px] tracking-[0.12em] text-[#7B2D3E]/40">
         © {new Date().getFullYear()} Veilora Club
-      </footer>
+              <div className="mt-3"><CookieSettings /></div>
+</footer>
     </div>
   );
 }

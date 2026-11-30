@@ -1,0 +1,1 @@
+ALTER TABLE "WaitlistSubscriber" ADD COLUMN "marketingRemovalAttemptedAt" TIMESTAMP(3), ADD COLUMN "marketingRemovalProfileId" TEXT, ADD COLUMN "marketingRemovalListId" TEXT, ADD COLUMN "marketingRemovalObservedAt" TIMESTAMP(3);

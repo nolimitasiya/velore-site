@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { hasServerAnalyticsConsent } from "@/lib/analytics/serverConsent";
+import { canUseOptionalAnalytics } from "@/lib/analytics/launchPhasePolicy";
 import { prisma } from "@/lib/prisma";
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import { buildTrackedProductUrl } from "@/lib/affiliate/url";
 import {  AnalyticsEventType,  AnalyticsSourcePage,  ClickSourcePage,} from "@prisma/client";
 import { isSyntheticInternalRequest,} from "@/lib/platform-health/internalRequest";
@@ -153,6 +156,15 @@ export async function POST(
   req: NextRequest,
   ctx: { params: Promise<{ id: string }> }
 ) {
+  const access = await resolveLaunchAccess();
+
+  if (!access.allowed) {
+    return NextResponse.json(
+      { error: "Launch access required" },
+      { status: 403 }
+    );
+  }
+
   const { id } = await ctx.params;
 
   const isSyntheticInternal =
@@ -213,6 +225,53 @@ export async function POST(
       { status: 404 }
     );
   }
+
+  /*
+   * Shopping functionality does not depend on analytics consent.
+   * Synthetic requests must never create commercial or behavioural records.
+   */
+  const analyticsPhaseAllowed = canUseOptionalAnalytics(
+    access.phase,
+    access.allowed,
+  );
+
+  if (
+    isSyntheticInternal ||
+    !analyticsPhaseAllowed ||
+    req.headers.get("x-vc-outbound-analytics") !== "coordinated" ||
+    !hasServerAnalyticsConsent(req)
+  ) {
+    /*
+     * Consent-independent commercial measurement is disabled by default.
+     * Enable only after privacy validation and explicit production approval.
+     */
+    if (
+      !isSyntheticInternal &&
+      analyticsPhaseAllowed &&
+      process.env.CONSENT_INDEPENDENT_COMMERCIAL_CLICKS_ENABLED === "true"
+    ) {
+      try {
+        await prisma.affiliateClick.create({
+          data: {
+            brandId: product.brandId,
+            productId: product.id,
+            type: "SHOP_AT",
+          },
+        });
+      } catch (error) {
+        console.error(
+          "Minimal commercial click recording failed",
+          error,
+        );
+      }
+    }
+
+    return NextResponse.json({
+      destinationUrl,
+      brandName: product.brand.name,
+    });
+  }
+
 
   const countryRaw = pickHeader(req, [
     "x-vercel-ip-country",

@@ -50,15 +50,6 @@ export async function GET(request: NextRequest) {
       ?.trim()
       .toLowerCase();
 
-    if (providerSubmissionEnabled && !allowedEmail) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: "Marketing provider submission requires an allowed email.",
-        },
-        { status: 503 }
-      );
-    }
 
     const result = await processOneShopperMarketingSync(
       prisma,

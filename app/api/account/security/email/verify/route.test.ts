@@ -22,7 +22,13 @@ const mocks = vi.hoisted(() => ({
   updateChallenge: vi.fn(),
   updateChallenges: vi.fn(),
   transaction: vi.fn(),
+  executeRaw: vi.fn(),
+  withdrawWaitlist: vi.fn(),
+  deleteResetTokens: vi.fn(),
   cancelMarketingEvents: vi.fn(),
+  findOwnedNewsletter: vi.fn(),
+  updateNewsletter: vi.fn(),
+  cancelNewsletterWelcome: vi.fn(),
   createConsentSync: vi.fn(),
 }));
 
@@ -91,7 +97,11 @@ describe("shopper email-change verification baseline", () => {
 
     mocks.authenticate.mockResolvedValue({
       id: SHOPPER_ID,
+      email: OLD_EMAIL,
     });
+    mocks.executeRaw.mockResolvedValue(1);
+    mocks.withdrawWaitlist.mockResolvedValue({ count: 0 });
+    mocks.deleteResetTokens.mockResolvedValue({ count: 0 });
 
     mocks.findPending.mockResolvedValue({
       ...pendingChallenge,
@@ -105,6 +115,7 @@ describe("shopper email-change verification baseline", () => {
       .mockResolvedValueOnce({
         id: SHOPPER_ID,
         email: OLD_EMAIL,
+        emailVerifiedAt: FIXED_NOW,
         marketingConsent: false,
         marketingConsentVersion: 0,
       })
@@ -122,6 +133,10 @@ describe("shopper email-change verification baseline", () => {
     mocks.updateChallenges.mockResolvedValue({
       count: 1,
     });
+    mocks.findOwnedNewsletter.mockResolvedValue([]);
+    mocks.updateNewsletter.mockResolvedValue({ count: 0 });
+    mocks.cancelNewsletterWelcome.mockResolvedValue({ count: 0 });
+
     mocks.cancelMarketingEvents.mockResolvedValue({
       count: 1,
     });
@@ -133,6 +148,9 @@ describe("shopper email-change verification baseline", () => {
     mocks.transaction.mockImplementation(
       async (callback) =>
         callback({
+          $executeRaw: mocks.executeRaw,
+          waitlistSubscriber: { updateMany: mocks.withdrawWaitlist },
+          passwordResetToken: { deleteMany: mocks.deleteResetTokens },
           shopperEmailChange: {
             findUnique: mocks.findChallenge,
             update: mocks.updateChallenge,
@@ -140,6 +158,13 @@ describe("shopper email-change verification baseline", () => {
           shopper: {
             findUnique: mocks.findShopper,
             update: mocks.updateShopper,
+          },
+          newsletterSubscriber: {
+            findMany: mocks.findOwnedNewsletter,
+            updateMany: mocks.updateNewsletter,
+          },
+          newsletterWelcomeEvent: {
+            updateMany: mocks.cancelNewsletterWelcome,
           },
           shopperMarketingEvent: {
             updateMany: mocks.cancelMarketingEvents,
@@ -160,6 +185,7 @@ describe("shopper email-change verification baseline", () => {
     const response = await POST(makeRequest());
 
     expect(response.status).toBe(200);
+    expect(mocks.deleteResetTokens).toHaveBeenCalledExactlyOnceWith({ where: { userType: "SHOPPER", email: { in: [OLD_EMAIL, NEW_EMAIL] } } });
 
     expect(await response.json()).toEqual({
       ok: true,
@@ -388,7 +414,11 @@ describe("email-change marketing consent reset", () => {
 
     mocks.authenticate.mockResolvedValue({
       id: SHOPPER_ID,
+      email: OLD_EMAIL,
     });
+    mocks.executeRaw.mockResolvedValue(1);
+    mocks.withdrawWaitlist.mockResolvedValue({ count: 0 });
+    mocks.deleteResetTokens.mockResolvedValue({ count: 0 });
 
     mocks.findPending.mockResolvedValue({
       ...challenge,
@@ -402,6 +432,7 @@ describe("email-change marketing consent reset", () => {
       .mockResolvedValueOnce({
         id: SHOPPER_ID,
         email: OLD_EMAIL,
+        emailVerifiedAt: FIXED_NOW,
         marketingConsent: true,
         marketingConsentVersion: 3,
       })
@@ -419,6 +450,10 @@ describe("email-change marketing consent reset", () => {
     mocks.updateChallenges.mockResolvedValue({
       count: 1,
     });
+    mocks.findOwnedNewsletter.mockResolvedValue([]);
+    mocks.updateNewsletter.mockResolvedValue({ count: 0 });
+    mocks.cancelNewsletterWelcome.mockResolvedValue({ count: 0 });
+
     mocks.cancelMarketingEvents.mockResolvedValue({
       count: 1,
     });
@@ -430,6 +465,9 @@ describe("email-change marketing consent reset", () => {
     mocks.transaction.mockImplementation(
       async (callback) =>
         callback({
+          $executeRaw: mocks.executeRaw,
+          waitlistSubscriber: { updateMany: mocks.withdrawWaitlist },
+          passwordResetToken: { deleteMany: mocks.deleteResetTokens },
           shopperEmailChange: {
             findUnique: mocks.findChallenge,
             update: mocks.updateChallenge,
@@ -437,6 +475,13 @@ describe("email-change marketing consent reset", () => {
           shopper: {
             findUnique: mocks.findShopper,
             update: mocks.updateShopper,
+          },
+          newsletterSubscriber: {
+            findMany: mocks.findOwnedNewsletter,
+            updateMany: mocks.updateNewsletter,
+          },
+          newsletterWelcomeEvent: {
+            updateMany: mocks.cancelNewsletterWelcome,
           },
           shopperMarketingEvent: {
             updateMany: mocks.cancelMarketingEvents,
@@ -451,6 +496,87 @@ describe("email-change marketing consent reset", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("locks both normalized addresses in sorted order before reading the challenge", async () => {
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(200);
+    expect(mocks.executeRaw.mock.calls.map(call => call[1])).toEqual([NEW_EMAIL, OLD_EMAIL]);
+    expect(mocks.executeRaw.mock.invocationCallOrder[1]).toBeLessThan(
+      mocks.findChallenge.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("withdraws only the verified old-address waitlist link before changing the email", async () => {
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(200);
+    expect(mocks.withdrawWaitlist).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        linkedShopperId: SHOPPER_ID,
+        linkedAt: { not: null },
+        email: { equals: OLD_EMAIL, mode: "insensitive" },
+        invitations: { some: {
+          shopperId: SHOPPER_ID,
+          redeemedAt: { not: null },
+          revokedAt: null,
+        } },
+        marketingWithdrawnAt: null,
+      },
+      data: { marketingWithdrawnAt: FIXED_NOW },
+    });
+    expect(mocks.withdrawWaitlist.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.updateShopper.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("does not withdraw a waitlist record without verified old email ownership", async () => {
+    mocks.findShopper.mockReset().mockResolvedValueOnce({
+      id: SHOPPER_ID, email: OLD_EMAIL, emailVerifiedAt: null,
+      marketingConsentVersion: 3,
+    }).mockResolvedValueOnce(null);
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(200);
+    expect(mocks.withdrawWaitlist).not.toHaveBeenCalled();
+  });
+
+  it("rejects a stale authenticated email before any withdrawal or account mutation", async () => {
+    mocks.authenticate.mockResolvedValue({ id: SHOPPER_ID, email: "stale@example.test" });
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(409);
+    expect(mocks.withdrawWaitlist).not.toHaveBeenCalled();
+    expect(mocks.updateShopper).not.toHaveBeenCalled();
+    expect(mocks.createConsentSync).not.toHaveBeenCalled();
+  });
+
+  it("rejects a changed challenge destination after the locks have been acquired", async () => {
+    mocks.findChallenge.mockResolvedValue({ ...challenge, newEmail: "different@example.test" });
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(400);
+    expect(mocks.withdrawWaitlist).not.toHaveBeenCalled();
+    expect(mocks.updateShopper).not.toHaveBeenCalled();
+  });
+
+  it("does not acknowledge an email change when waitlist withdrawal fails", async () => {
+    mocks.withdrawWaitlist.mockRejectedValue(new Error("MOCK_WAITLIST_WITHDRAWAL_FAILURE"));
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(500);
+    expect(mocks.updateShopper).not.toHaveBeenCalled();
+    expect(mocks.createConsentSync).not.toHaveBeenCalled();
+    expect(mocks.updateChallenge).not.toHaveBeenCalled();
+  });
+
+  it("does not modify the new-address newsletter when withdrawing the old address", async () => {
+    mocks.findOwnedNewsletter.mockResolvedValue([{ id: "owned-old-newsletter" }]);
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(200);
+    expect(mocks.findOwnedNewsletter).toHaveBeenCalledExactlyOnceWith({
+      where: { ownerShopperId: SHOPPER_ID, email: { equals: OLD_EMAIL, mode: "insensitive" }, status: "subscribed" },
+      select: { id: true },
+    });
+    expect(mocks.updateNewsletter).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: { in: ["owned-old-newsletter"] }, ownerShopperId: SHOPPER_ID,
+        email: { equals: OLD_EMAIL, mode: "insensitive" }, status: "subscribed" },
+    }));
   });
 
   it("resets consent and records verification of the new email", async () => {
@@ -474,6 +600,62 @@ describe("email-change marketing consent reset", () => {
     );
   });
 
+  it("withdraws owned newsletters and clears pending ownership after email change", async () => {
+    mocks.findOwnedNewsletter.mockResolvedValue([
+      { id: "owned-newsletter-id" },
+    ]);
+
+    const response = await POST(makeRequest());
+
+    expect(response.status).toBe(200);
+
+    expect(mocks.findOwnedNewsletter).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          ownerShopperId: SHOPPER_ID,
+          status: "subscribed",
+        }),
+      })
+    );
+
+    expect(mocks.updateNewsletter).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          ownerShopperId: SHOPPER_ID,
+          status: "subscribed",
+        }),
+        data: expect.objectContaining({
+          status: "unsubscribed",
+          confirmToken: null,
+        }),
+      })
+    );
+
+    expect(mocks.updateNewsletter).toHaveBeenCalledWith({
+      where: {
+        pendingOwnerShopperId: SHOPPER_ID,
+      },
+      data: {
+        pendingOwnerShopperId: null,
+      },
+    });
+
+    expect(mocks.cancelNewsletterWelcome).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          subscriberId: {
+            in: ["owned-newsletter-id"],
+          },
+          status: {
+            in: ["PENDING", "FAILED"],
+          },
+        }),
+        data: {
+          status: "CANCELLED",
+        },
+      })
+    );
+  });
   it("uses a serializable transaction for email changes", async () => {
     await POST(makeRequest());
 
@@ -534,7 +716,9 @@ describe("email-change marketing consent reset", () => {
           email: NEW_EMAIL,
           desiredConsent: false,
           reason: "EMAIL_CHANGE_NEW_ADDRESS",
-          status: "PENDING",
+          status: "SUPERSEDED",
+          providerOperationType: null,
+          lastError: "Local new-address consent reset; no provider request authorised.",
         }),
       }),
     );

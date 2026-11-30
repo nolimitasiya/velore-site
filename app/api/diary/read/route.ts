@@ -1,6 +1,7 @@
 import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { isServerOptionalAnalyticsAuthorized } from "@/lib/analytics/serverAnalyticsAuthorization";
 
 const DEDUPE_HOURS = 24;
 
@@ -36,6 +37,13 @@ function buildReadCookieName(diaryPostId: string) {
 }
 
 export async function POST(req: Request) {
+  if (!(await isServerOptionalAnalyticsAuthorized(req))) {
+    return NextResponse.json({
+      ok: true,
+      skipped: "analytics_consent",
+    });
+  }
+
   try {
     const body = await req.json();
     const diaryPostId = String(body?.diaryPostId ?? "").trim();

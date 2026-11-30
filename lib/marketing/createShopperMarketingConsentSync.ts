@@ -44,6 +44,14 @@ export async function createShopperMarketingConsentSync({
     throw new Error("Invalid shopper ID.");
   }
 
+  // A new-address reset is local consent state, not evidence of ownership
+  // of an existing provider subscription. Retain the paired audit row
+  // without queueing an unauthorised provider mutation.
+  const localReset = reason === "EMAIL_CHANGE_NEW_ADDRESS";
+  if (localReset && desiredConsent) {
+    throw new Error("New-address reset cannot grant marketing consent.");
+  }
+
   const operationKey = [
     "shopper-marketing-consent",
     shopperId,
@@ -60,7 +68,10 @@ export async function createShopperMarketingConsentSync({
       reason,
       providerOperationType: desiredConsent ? "SUBSCRIBE" : null,
       operationKey,
-      status: "PENDING",
+      status: localReset ? "SUPERSEDED" : "PENDING",
+      ...(localReset ? {
+        lastError: "Local new-address consent reset; no provider request authorised.",
+      } : {}),
     },
   });
 }

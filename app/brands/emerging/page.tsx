@@ -4,6 +4,8 @@ export const revalidate = 0;
 import Link from "next/link";
 import Image from "next/image";
 import { prisma } from "@/lib/prisma";
+import { redirect } from "next/navigation";
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import SiteShell from "@/components/SiteShell";
 import {
   BrandAccountStatus,
@@ -11,6 +13,12 @@ import {
 } from "@prisma/client";
 
 export default async function EmergingBrandsPage() {
+  const access = await resolveLaunchAccess();
+
+  if (!access.allowed) {
+    redirect("/?locked=1");
+  }
+
   const brands = await prisma.brand.findMany({
     where: {
       showOnHomepage: true,

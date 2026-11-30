@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import AuthShell from "@/components/AuthShell";
+import {
+  beginAnalyticsAuthenticationTransition,
+} from "@/lib/analytics/clientLaunchEligibilityRequest";
 
 type ApiResponse = {
   ok?: boolean;
@@ -41,6 +44,9 @@ export default function VerifyEmailClient() {
     setBusy(true);
     setError(null);
     setMessage(null);
+
+    const finishAuthenticationTransition =
+      beginAnalyticsAuthenticationTransition();
 
     try {
       const response = await fetch(
@@ -90,6 +96,7 @@ export default function VerifyEmailClient() {
         "Unable to connect. Please check your connection and try again."
       );
     } finally {
+      finishAuthenticationTransition();
       setBusy(false);
     }
   }
@@ -132,8 +139,16 @@ export default function VerifyEmailClient() {
       }
 
       if (result.alreadyVerified) {
-        setVerified(true);
-        setMessage("Your email is already verified.");
+        const finishAuthenticationTransition =
+          beginAnalyticsAuthenticationTransition();
+
+        try {
+          setVerified(true);
+          setMessage("Your email is already verified.");
+        } finally {
+          finishAuthenticationTransition();
+        }
+
         return;
       }
 

@@ -6,9 +6,11 @@ export function waitlistWelcomeEmail(params: { name: string }) {
   const subject = "Welcome to Veilora Club ✨";
 
   const html = veiloraEmailTemplate({
-    preheader: "A curated space connecting you to Muslim-owned fashion brands.",
+    preheader: "Your Veilora Club waitlist registration is confirmed.",
     heading: "Welcome to Veilora Club",
-    intro: `Salam ${params.name},`,
+    intro: `Salam ${params.name.replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    } as Record<string, string>)[character])},`,
     bodyHtml: `
   <div style="text-align:center; max-width:520px; margin:0 auto;">
 
@@ -17,7 +19,7 @@ export function waitlistWelcomeEmail(params: { name: string }) {
       </p>
 
       <p>
-        Veilora Club is a platform bringing together modest fashion brandsin one place.
+        Veilora Club is a platform bringing together modest fashion brands in one place.
         Our goal is to make discovering modest fashion easier without compromising on values, quality or style.
       </p>
 
@@ -27,8 +29,7 @@ export function waitlistWelcomeEmail(params: { name: string }) {
       </p>
 
       <p>
-        You’re joining us early, which means you’ll be the first to hear when we open early access,
-        launch new collections and introduce exciting brands.
+        We’ll send you one more email when early access or launch opens. Joining this waitlist does not subscribe you to ongoing marketing.
       </p>
 
       <p>
@@ -51,3 +52,4 @@ export function waitlistWelcomeEmail(params: { name: string }) {
 
   return { subject, html };
 }
+

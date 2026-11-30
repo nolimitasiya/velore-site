@@ -5,6 +5,7 @@ vi.mock("server-only", () => ({}));
 import {
   readShopperMarketingConsentFromKlaviyo,
   readShopperListMembershipFromKlaviyo,
+  readWaitlistListMembershipFromKlaviyo,
 } from "./readShopperMarketingConsent";
 
 const originalKey = process.env.KLAVIYO_PRIVATE_API_KEY;
@@ -39,8 +40,10 @@ describe("Klaviyo read-only consent HTTP adapter", () => {
     fetchMock.mockResolvedValue(
       mockResponse({
         data: [{
+          type: "profile",
           id: "profile-1",
           attributes: {
+            email: "shopper@example.com",
             subscriptions: {
               email: {
                 marketing: {
@@ -50,6 +53,7 @@ describe("Klaviyo read-only consent HTTP adapter", () => {
             },
           },
         }],
+        links: { next: null },
       }) as Response
     );
 
@@ -395,5 +399,112 @@ describe("Klaviyo shopper-list pagination safety", () => {
     ).resolves.toBe("UNKNOWN");
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Klaviyo provider evidence identity and completeness", () => {
+  const profile = {
+    type: "profile",
+    id: "profile-evidence",
+    attributes: {
+      email: "shopper@example.com",
+      subscriptions: { email: { marketing: { consent: "SUBSCRIBED" } } },
+    },
+  };
+  const base = "https://a.klaviyo.com/api/lists/test-list/profiles/";
+  const unknown = { state: "UNKNOWN", profileId: null };
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn());
+    vi.stubEnv("KLAVIYO_PRIVATE_API_KEY", "test-key");
+    vi.stubEnv("KLAVIYO_SHOPPER_LIST_ID", "test-list");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  function respond(payload: unknown) {
+    vi.mocked(fetch).mockResolvedValue(mockResponse(payload) as Response);
+  }
+
+  it("rejects a returned profile with a different email", async () => {
+    respond({ data: [{ ...profile, attributes: { ...profile.attributes, email: "other@example.com" } }], links: { next: null } });
+    await expect(readShopperMarketingConsentFromKlaviyo("shopper@example.com")).resolves.toEqual(unknown);
+  });
+
+  it("rejects a profile with no returned email identity", async () => {
+    respond({ data: [{ ...profile, attributes: { subscriptions: profile.attributes.subscriptions } }], links: { next: null } });
+    await expect(readShopperMarketingConsentFromKlaviyo("shopper@example.com")).resolves.toEqual(unknown);
+  });
+
+  it("rejects a different resource type", async () => {
+    respond({ data: [{ ...profile, type: "list" }], links: { next: null } });
+    await expect(readShopperMarketingConsentFromKlaviyo("shopper@example.com")).resolves.toEqual(unknown);
+  });
+
+  it("rejects a single result if more profile pages exist", async () => {
+    respond({ data: [profile], links: { next: "https://a.klaviyo.com/api/profiles/?page[cursor]=next" } });
+    await expect(readShopperMarketingConsentFromKlaviyo("shopper@example.com")).resolves.toEqual(unknown);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a single result without a terminal page marker", async () => {
+    respond({ data: [profile] });
+    await expect(readShopperMarketingConsentFromKlaviyo("shopper@example.com")).resolves.toEqual(unknown);
+  });
+
+  it("normalises returned email identity and disallows lookup redirects", async () => {
+    respond({ data: [{ ...profile, attributes: { ...profile.attributes, email: " Shopper@Example.com " } }], links: { next: null } });
+    await expect(readShopperMarketingConsentFromKlaviyo("shopper@example.com")).resolves.toEqual({ state: "SUBSCRIBED", profileId: profile.id });
+    expect(vi.mocked(fetch).mock.calls[0][1]).toMatchObject({ redirect: "error" });
+  });
+
+  it("does not infer list absence without pagination metadata", async () => {
+    respond({ data: [] });
+    await expect(readShopperListMembershipFromKlaviyo(profile.id)).resolves.toBe("UNKNOWN");
+  });
+
+  it("does not infer list absence from an empty continuation", async () => {
+    respond({ data: [], links: { next: "" } });
+    await expect(readShopperListMembershipFromKlaviyo(profile.id)).resolves.toBe("UNKNOWN");
+  });
+
+  it("rejects a continuation that adds an unrelated list filter", async () => {
+    respond({ data: [], links: { next: `${base}?page[cursor]=next&filter=equals(id,other)` } });
+    await expect(readShopperListMembershipFromKlaviyo(profile.id)).resolves.toBe("UNKNOWN");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a complete negative membership observation without following redirects", async () => {
+    respond({ data: [{ id: "another-profile" }], links: { next: null } });
+    await expect(readShopperListMembershipFromKlaviyo(profile.id)).resolves.toBe("NOT_MEMBER");
+    expect(vi.mocked(fetch).mock.calls[0][1]).toMatchObject({ redirect: "error" });
+  });
+});
+
+describe("dedicated waitlist list evidence", () => {
+  beforeEach(() => {
+    vi.stubEnv("KLAVIYO_PRIVATE_API_KEY", "test-key");
+    vi.stubEnv("KLAVIYO_SHOPPER_LIST_ID", "shopper-list");
+    vi.stubEnv("KLAVIYO_WAITLIST_LIST_ID", "waitlist-list");
+    vi.stubGlobal("fetch", vi.fn());
+  });
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  it("reads the dedicated waitlist, not the shopper list", async () => {
+    vi.mocked(fetch).mockResolvedValue(mockResponse({ data: [], links: { next: null } }) as Response);
+    await expect(readWaitlistListMembershipFromKlaviyo("profile-1", "waitlist-list")).resolves.toBe("NOT_MEMBER");
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain("/lists/waitlist-list/profiles/");
+  });
+  it("rejects a mismatched confirmed list", async () => {
+    await expect(readWaitlistListMembershipFromKlaviyo("profile-1", "different-list")).rejects.toThrow("identity not verified");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("rejects a shared shopper and waitlist list", async () => {
+    vi.stubEnv("KLAVIYO_WAITLIST_LIST_ID", "shopper-list");
+    await expect(readWaitlistListMembershipFromKlaviyo("profile-1", "shopper-list")).rejects.toThrow("identity not verified");
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

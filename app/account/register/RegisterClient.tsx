@@ -1,9 +1,103 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import AuthShell from "@/components/AuthShell";
+import { readRegistrationInvitation } from "@/lib/waitlist/registrationInvitationLink";
 
 export default function RegisterClient() {
+  const searchParams = useSearchParams();
+  const query = searchParams.toString();
+  // The fragment is available only in the browser. Do not enable registration
+  // until it has been read, including on hydration and after a URL change.
+  const [invitationInput, setInvitationInput] = useState<{
+    query: string; token: string | null;
+  } | null>(null);
+  useEffect(() => {
+    const sync = () => setInvitationInput({ query, token: readRegistrationInvitation(query, window.location.hash) });
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, [query]);
+  const invitationReady = invitationInput !== null && invitationInput.query === query;
+  const invitationToken = invitationInput && invitationReady ? invitationInput.token : null;
+  const [invitationStatus, setInvitationStatus] = useState<
+    "none" | "loading" | "valid" | "invalid"
+  >("none");
+
+  const [validatedToken, setValidatedToken] = useState<string | null>(null);
+  useEffect(() => {
+    if (!invitationReady) return;
+    setValidatedToken(null);
+    if (invitationToken === null) {
+      setInvitationStatus("none");
+      return;
+    }
+
+    let cancelled = false;
+
+    if (!/^[a-f0-9]{64}$/.test(invitationToken)) {
+      setInvitationStatus("invalid");
+      return;
+    }
+    setInvitationStatus("loading");
+    setFirstName("");
+    setLastName("");
+    setEmail("");
+
+    async function loadInvitation() {
+      try {
+        const response = await fetch(
+          "/api/account/auth/invitation",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+            },
+            cache: "no-store",
+            body: JSON.stringify({
+              token: invitationToken,
+            }),
+          }
+        );
+
+        const result = await response.json();
+
+        if (cancelled) return;
+
+        if (
+          !response.ok ||
+          typeof result.email !== "string"
+        ) {
+          setInvitationStatus("invalid");
+          return;
+        }
+
+        const fullName =
+          typeof result.name === "string"
+            ? result.name.trim()
+            : "";
+
+        const nameParts = fullName.split(/\s+/).filter(Boolean);
+
+        setFirstName(nameParts.shift() ?? "");
+        setLastName(nameParts.join(" "));
+        setEmail(result.email);
+        setValidatedToken(invitationToken);
+        setInvitationStatus("valid");
+      } catch {
+        if (!cancelled) {
+          setInvitationStatus("invalid");
+        }
+      }
+    }
+
+    void loadInvitation();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [invitationToken, invitationReady]);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -16,6 +110,16 @@ export default function RegisterClient() {
 
   async function onRegister(e: React.FormEvent) {
     e.preventDefault();
+
+    if (
+      !invitationReady ||
+      (invitationToken !== null && (invitationStatus !== "valid" || validatedToken !== invitationToken))
+    ) {
+      setErr(
+        "Please wait for your invitation to be validated."
+      );
+      return;
+    }
     const passwordErrors: string[] = [];
 
 if (password.length < 10) {
@@ -114,6 +218,10 @@ setBusy(true);
           lastName,
           dateOfBirth,
           marketingConsent: age >= 18 && marketingConsent,
+          invitationToken:
+            invitationStatus === "valid"
+              ? invitationToken
+              : undefined,
         }),
       });
       const j = await r.json().catch(() => ({}));
@@ -156,6 +264,18 @@ setBusy(true);
       subtitle="Join Veilora Club to save favourites and track your style."
       variant="shopper"
     >
+      {invitationStatus === "loading" && (
+        <p className="mb-4 text-sm text-[#6b5c4e]">
+          Validating your invitation...
+        </p>
+      )}
+
+      {invitationStatus === "invalid" && (
+        <p className="mb-4 text-sm text-red-700">
+          This invitation is invalid, expired or unavailable.
+        </p>
+      )}
+
       <form onSubmit={onRegister} className="space-y-5">
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -215,6 +335,7 @@ setBusy(true);
             placeholder="name@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            readOnly={invitationToken !== null}
             required
           />
         </div>
@@ -261,7 +382,15 @@ setBusy(true);
 
         <button
           type="submit"
-          disabled={busy || !email || !password || !dateOfBirth}
+          disabled={
+            busy ||
+            !invitationReady ||
+            !email ||
+            !password ||
+            !dateOfBirth ||
+            (invitationToken !== null &&
+              (invitationStatus !== "valid" || validatedToken !== invitationToken))
+          }
           className="w-full rounded bg-[#7B2D3E] px-4 py-3.5 text-sm tracking-wide text-white transition hover:bg-[#6a2535] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? "Creating account..." : "Create account →"}

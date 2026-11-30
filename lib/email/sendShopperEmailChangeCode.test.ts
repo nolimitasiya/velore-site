@@ -247,7 +247,7 @@ describe("Shopper email-change canonical URLs", () => {
     ).rejects.toThrow("Mock network failure");
   });
 
-  it("preserves current handling of a resolved Resend error", async () => {
+  it("rejects a resolved Resend error", async () => {
     resendMocks.send.mockResolvedValue({
       data: null,
       error: { message: "Mock provider error" },
@@ -255,8 +255,12 @@ describe("Shopper email-change canonical URLs", () => {
 
     await expect(
       sendShopperEmailChangeCode(options)
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow("Email change verification delivery failed.");
 
     expect(resendMocks.send).toHaveBeenCalledTimes(1);
+  });
+  it("rejects missing provider acceptance", async () => {
+    resendMocks.send.mockResolvedValue({ data: null, error: null });
+    await expect(sendShopperEmailChangeCode(options)).rejects.toThrow("provider did not confirm acceptance");
   });
 });

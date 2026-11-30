@@ -1,8 +1,11 @@
+import { hasServerAnalyticsConsent } from "@/lib/analytics/serverConsent";
+import { canUseOptionalAnalytics } from "@/lib/analytics/launchPhasePolicy";
 import {
   NextRequest,
   NextResponse,
 } from "next/server";
 
+import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import { prisma } from "@/lib/prisma";
 import { checkAnalyticsRateLimit } from "@/lib/security/analyticsRateLimit";
 
@@ -53,6 +56,33 @@ type BrandViewBody = {
 export async function POST(
   req: NextRequest
 ) {
+  const launchAccess = await resolveLaunchAccess();
+
+  if (!launchAccess.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Launch access required",
+      },
+      { status: 403 }
+    );
+  }
+
+  if (
+    !canUseOptionalAnalytics(
+      launchAccess.phase,
+      launchAccess.allowed,
+    ) ||
+    !hasServerAnalyticsConsent(req)
+  ) {
+    return NextResponse.json(
+      { ok: false },
+      { status: 200 },
+    );
+  }
+
+
+
   try {
     /*
      * ─────────────────────────────

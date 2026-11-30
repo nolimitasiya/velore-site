@@ -12,6 +12,7 @@ type SubscriptionInput = {
   email: string;
   source?: string;
   tags?: string[];
+  authenticatedShopperId?: string;
 };
 
 type SubscriptionResult =
@@ -34,6 +35,7 @@ export async function createNewsletterSubscription({
   email,
   source,
   tags,
+  authenticatedShopperId,
 }: SubscriptionInput): Promise<SubscriptionResult> {
   const normalisedEmail = email.trim().toLowerCase();
 
@@ -48,6 +50,27 @@ export async function createNewsletterSubscription({
   return prisma.$transaction(
     async (tx) => {
       await lockNewsletterEmail(tx, normalisedEmail);
+
+      if (authenticatedShopperId) {
+        const authenticatedShopper = await tx.shopper.findUnique({
+          where: { id: authenticatedShopperId },
+          select: {
+            email: true,
+            emailVerifiedAt: true,
+          },
+        });
+
+        if (
+          !authenticatedShopper ||
+          !authenticatedShopper.emailVerifiedAt ||
+          authenticatedShopper.email.trim().toLowerCase() !==
+            normalisedEmail
+        ) {
+          throw new Error(
+            "Authenticated newsletter shopper verification failed."
+          );
+        }
+      }
 
       const verifiedShoppers = await tx.shopper.findMany({
         where: {
@@ -128,6 +151,16 @@ export async function createNewsletterSubscription({
         },
       });
 
+      // A matching email does not establish ownership of an
+      // existing public newsletter subscription.
+      // Ownership may only be established through a new,
+      // explicitly authenticated subscription flow.
+      if (authenticatedShopperId && existing) {
+        throw new Error(
+          "Existing newsletter subscriptions cannot be claimed automatically."
+        );
+      }
+
       const existingStatus = existing?.status ?? null;
 
       if (
@@ -169,6 +202,8 @@ export async function createNewsletterSubscription({
             confirmToken,
             unsubscribeToken,
             subscriptionGeneration: 0,
+            ownerShopperId: null,
+            pendingOwnerShopperId: authenticatedShopperId ?? null,
           },
         });
 
@@ -188,6 +223,9 @@ export async function createNewsletterSubscription({
           status: "pending",
           confirmToken,
           unsubscribeToken,
+          ...(decision.incrementGeneration
+            ? { ownerShopperId: null }
+            : {}),
           source: source ?? undefined,
           tags: tags ?? undefined,
           ...(decision.incrementGeneration

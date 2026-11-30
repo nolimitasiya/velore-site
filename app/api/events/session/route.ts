@@ -1,3 +1,4 @@
+import { isServerOptionalAnalyticsAuthorized } from "@/lib/analytics/serverAnalyticsAuthorization";
 import {
   NextRequest,
   NextResponse,
@@ -15,6 +16,15 @@ export const dynamic = "force-dynamic";
 export async function POST(
   req: NextRequest
 ) {
+
+  if (!(await isServerOptionalAnalyticsAuthorized(req))) {
+    return NextResponse.json(
+      { ok: false },
+      { status: 200 },
+    );
+  }
+
+
   try {
     const body = await req
       .json()

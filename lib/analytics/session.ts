@@ -4,11 +4,21 @@ import {
 } from "next/server";
 
 import { prisma } from "@/lib/prisma";
+import { isServerOptionalAnalyticsAuthorized } from "@/lib/analytics/serverAnalyticsAuthorization";
 import { checkAnalyticsSessionCreationLimit } from "@/lib/security/analyticsSessionCreationLimit";
 import { AnalyticsSessionCreationBlockedError } from "@/lib/security/AnalyticsSessionCreationBlockedError";
 import {
   getAuthenticatedShopper,
 } from "@/lib/auth/ShopperSession";
+
+export class AnalyticsConsentRequiredError extends Error {
+  readonly code = "ANALYTICS_CONSENT_REQUIRED";
+
+  constructor() {
+    super("Analytics consent is required");
+    this.name = "AnalyticsConsentRequiredError";
+  }
+}
 
 export const ANALYTICS_SESSION_COOKIE =
   "vc_session";
@@ -386,6 +396,10 @@ export async function getOrCreateAnalyticsSession(
   req: NextRequest,
   attributionInput?: AnalyticsAttributionInput
 ) {
+  if (!(await isServerOptionalAnalyticsAuthorized(req))) {
+    throw new AnalyticsConsentRequiredError();
+  }
+
   const now = new Date();
 
   const existingSessionId =

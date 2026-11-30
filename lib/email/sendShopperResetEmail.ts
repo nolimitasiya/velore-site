@@ -333,6 +333,8 @@ The Home of Global Modest Fashion
     );
   }
 
+  if (!data?.id) throw new Error("Shopper reset email provider did not confirm acceptance.");
+
   console.log(
     "[shopper-reset-email] sent",
     data?.id

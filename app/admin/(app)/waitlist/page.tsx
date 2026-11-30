@@ -515,12 +515,21 @@ while (
                     {r.name ?? "—"}
                   </td>
                   <td className="px-6 py-3.5 text-neutral-700">
-                    <a
-                      href={`mailto:${r.email}`}
-                      className="underline decoration-black/20 underline-offset-4 hover:text-black"
-                    >
-                      {r.email ?? "—"}
-                    </a>
+                    {r.marketingWithdrawnAt ? (
+                      <>
+                        <span>{r.email ?? "—"}</span>
+                        <span className="block text-xs font-medium text-red-700">
+                          Marketing withdrawn — do not send promotional mail
+                        </span>
+                      </>
+                    ) : (
+                      <a
+                        href={`mailto:${r.email}`}
+                        className="underline decoration-black/20 underline-offset-4 hover:text-black"
+                      >
+                        {r.email ?? "—"}
+                      </a>
+                    )}
                   </td>
                   <td className="px-6 py-3.5">
   {r.acquisitionSource ? (

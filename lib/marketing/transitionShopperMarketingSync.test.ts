@@ -3,6 +3,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import {
   transitionShopperMarketingSync,
+  retireUnsentNewAddressReset,
 } from "./transitionShopperMarketingSync";
 
 function makeDb(updatedCount = 1) {
@@ -315,5 +316,72 @@ describe("shopper marketing consent status transitions", () => {
         { status: "SUPERSEDED" }
       )
     ).rejects.toThrow("Simulated database failure");
+  });
+});
+
+describe("Local-only new-address reset retirement", () => {
+  const common = {
+    id: "reset-1",
+    reason: "EMAIL_CHANGE_NEW_ADDRESS",
+    desiredConsent: false,
+    providerOperationType: null,
+    providerJobId: null,
+    submittedAt: null,
+    lastCheckedAt: null,
+    reconciledAt: null,
+    appliedAt: null,
+  };
+  const data = {
+    status: "SUPERSEDED",
+    claimToken: null,
+    claimedAt: null,
+    nextAttemptAt: null,
+    lastError: "Local new-address consent reset; no provider request authorised.",
+  };
+
+  it("allows only never-claimed or precisely identified first-attempt blocked resets", async () => {
+    const { db, updateMany } = makeDb();
+    expect(await retireUnsentNewAddressReset(db, "reset-1")).toBe(true);
+    expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        ...common, claimToken: null, claimedAt: null,
+        OR: [
+          { status: "PENDING", attemptCount: 0, lastError: null },
+          { status: "UNKNOWN", attemptCount: 1,
+            lastError: "Address ownership review: NEW_ADDRESS_RESET_REVIEW_REQUIRED" },
+        ],
+      },
+      data,
+    });
+  });
+
+  it("requires the current token and first attempt for a claimed reset", async () => {
+    const { db, updateMany } = makeDb();
+    expect(await retireUnsentNewAddressReset(db, "reset-1", "token-1")).toBe(true);
+    expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { ...common, status: "PROCESSING", claimToken: "token-1",
+        claimedAt: { not: null }, attemptCount: 1, lastError: null },
+      data,
+    });
+  });
+
+  it("leaves unmatched rows untouched instead of releasing uncertain work", async () => {
+    const { db, updateMany } = makeDb(0);
+    expect(await retireUnsentNewAddressReset(db, "reset-1")).toBe(false);
+    expect(updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a blank ID or explicit blank claim token", async () => {
+    const { db, updateMany } = makeDb();
+    await expect(retireUnsentNewAddressReset(db, " ")).rejects.toThrow("Valid operation ID");
+    await expect(retireUnsentNewAddressReset(db, "reset-1", " ")).rejects.toThrow("Valid operation ID");
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it("propagates database failure without a fallback mutation", async () => {
+    const { db, updateMany } = makeDb();
+    updateMany.mockRejectedValueOnce(new Error("Mock retirement failure"));
+    await expect(retireUnsentNewAddressReset(db, "reset-1")).rejects.toThrow("Mock retirement failure");
+    expect(updateMany).toHaveBeenCalledTimes(1);
   });
 });

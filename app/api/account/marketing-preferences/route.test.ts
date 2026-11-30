@@ -18,7 +18,11 @@ const mocks = vi.hoisted(() => ({
   findShopper: vi.fn(),
   updateShopper: vi.fn(),
   cancelEvents: vi.fn(),
+  withdrawWaitlist: vi.fn(),
   updateNewsletter: vi.fn(),
+  findNewsletter: vi.fn(),
+  findOwnedNewsletters: vi.fn(),
+  cancelNewsletterWelcome: vi.fn(),
   findConsentSync: vi.fn(),
   createConsentSync: vi.fn(),
   executeRaw: vi.fn(),
@@ -90,6 +94,7 @@ describe("shopper marketing preferences API", () => {
 
     mocks.authenticate.mockResolvedValue({
       id: SHOPPER_ID,
+      email: "shopper@example.com",
     });
 
     mocks.findShopper.mockResolvedValue(
@@ -108,7 +113,14 @@ describe("shopper marketing preferences API", () => {
       count: 1,
     });
 
+    mocks.findNewsletter.mockResolvedValue(null);
+    mocks.findOwnedNewsletters.mockResolvedValue([]);
+    mocks.cancelNewsletterWelcome.mockResolvedValue({
+      count: 0,
+    });
+
     mocks.executeRaw.mockResolvedValue(1);
+    mocks.withdrawWaitlist.mockResolvedValue({ count: 0 });
 
     mocks.findConsentSync.mockResolvedValue(null);
 
@@ -127,8 +139,14 @@ describe("shopper marketing preferences API", () => {
           shopperMarketingEvent: {
             updateMany: mocks.cancelEvents,
           },
+          waitlistSubscriber: { updateMany: mocks.withdrawWaitlist },
           newsletterSubscriber: {
             updateMany: mocks.updateNewsletter,
+            findUnique: mocks.findNewsletter,
+            findMany: mocks.findOwnedNewsletters,
+          },
+          newsletterWelcomeEvent: {
+            updateMany: mocks.cancelNewsletterWelcome,
           },
           shopperMarketingConsentSync: {
             findFirst: mocks.findConsentSync,
@@ -327,20 +345,12 @@ describe("shopper marketing preferences API", () => {
 
     expect(response.status).toBe(200);
 
+    expect(mocks.findNewsletter).not.toHaveBeenCalled();
     expect(mocks.updateNewsletter).toHaveBeenCalledWith({
-      where: {
-        email: "shopper@example.com",
-        status: {
-          in: ["pending", "subscribed"],
-        },
-      },
-      data: {
-        status: "unsubscribed",
-        unsubscribedAt: FIXED_NOW,
-        confirmToken: null,
-      },
+      where: { pendingOwnerShopperId: SHOPPER_ID },
+      data: { pendingOwnerShopperId: null },
     });
-
+    expect(mocks.cancelNewsletterWelcome).not.toHaveBeenCalled();
     expect(mocks.updateShopper).toHaveBeenCalledWith({
       where: { id: SHOPPER_ID },
       data: {
@@ -381,6 +391,94 @@ describe("shopper marketing preferences API", () => {
     });
   });
 
+  it("unsubscribes an owned newsletter on withdrawal", async () => {
+    mocks.findShopper.mockResolvedValue(
+      shopper({
+        marketingConsent: true,
+        marketingConsentAt: FIXED_NOW,
+      })
+    );
+
+    mocks.findOwnedNewsletters.mockResolvedValue([
+      { id: "owned-newsletter-id" },
+    ]);
+
+    const response = await PATCH(
+      makePatchRequest({
+        marketingConsent: false,
+      })
+    );
+
+    expect(response.status).toBe(200);
+
+    expect(mocks.findOwnedNewsletters).toHaveBeenCalledWith({
+      where: {
+        ownerShopperId: SHOPPER_ID,
+        status: "subscribed",
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    expect(mocks.updateNewsletter).toHaveBeenCalledWith({
+      where: {
+        id: { in: ["owned-newsletter-id"] },
+        ownerShopperId: SHOPPER_ID,
+        status: "subscribed",
+      },
+      data: {
+        status: "unsubscribed",
+        unsubscribedAt: FIXED_NOW,
+        confirmToken: null,
+      },
+    });
+
+    expect(mocks.cancelNewsletterWelcome).toHaveBeenCalledWith({
+      where: {
+        subscriberId: {
+          in: ["owned-newsletter-id"],
+        },
+        status: {
+          in: ["PENDING", "FAILED"],
+        },
+      },
+      data: {
+        status: "CANCELLED",
+      },
+    });
+
+    expect(mocks.cancelEvents).toHaveBeenCalledTimes(1);
+    expect(mocks.createConsentSync).toHaveBeenCalledTimes(1);
+  });
+  it("preserves newsletter records when ownership is unproven", async () => {
+    mocks.findShopper.mockResolvedValue(
+      shopper({
+        marketingConsent: true,
+        marketingConsentAt: FIXED_NOW,
+      })
+    );
+
+    mocks.findNewsletter.mockResolvedValue({
+      id: "newsletter-test-id",
+    });
+
+    const response = await PATCH(
+      makePatchRequest({
+        marketingConsent: false,
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.cancelEvents).toHaveBeenCalledTimes(1);
+    expect(mocks.findNewsletter).not.toHaveBeenCalled();
+    expect(mocks.updateNewsletter).toHaveBeenCalledWith({
+      where: { pendingOwnerShopperId: SHOPPER_ID },
+      data: { pendingOwnerShopperId: null },
+    });
+    expect(mocks.cancelNewsletterWelcome).not.toHaveBeenCalled();
+    expect(mocks.createConsentSync).toHaveBeenCalledTimes(1);
+  });
   it("repeats cancellation when consent is already false", async () => {
     const response = await PATCH(
       makePatchRequest({
@@ -431,7 +529,12 @@ describe("shopper marketing preferences API", () => {
     expect(response.status).toBe(200);
     expect(mocks.findConsentSync).toHaveBeenCalledTimes(1);
     expect(mocks.cancelEvents).toHaveBeenCalledTimes(1);
-    expect(mocks.updateNewsletter).toHaveBeenCalledTimes(1);
+    expect(mocks.findNewsletter).not.toHaveBeenCalled();
+    expect(mocks.updateNewsletter).toHaveBeenCalledWith({
+      where: { pendingOwnerShopperId: SHOPPER_ID },
+      data: { pendingOwnerShopperId: null },
+    });
+    expect(mocks.cancelNewsletterWelcome).not.toHaveBeenCalled();
     expect(mocks.updateShopper).not.toHaveBeenCalled();
     expect(mocks.createConsentSync).not.toHaveBeenCalled();
   });
@@ -456,6 +559,58 @@ describe("shopper marketing preferences API", () => {
         }),
       })
     );
+  });
+
+  it("marks only the verified, redeemed waitlist link on explicit withdrawal", async () => {
+    const response = await PATCH(makePatchRequest({ marketingConsent: false }));
+    expect(response.status).toBe(200);
+    expect(mocks.withdrawWaitlist).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        linkedShopperId: SHOPPER_ID,
+        linkedAt: { not: null },
+        email: { equals: "shopper@example.com", mode: "insensitive" },
+        invitations: { some: {
+          shopperId: SHOPPER_ID,
+          redeemedAt: { not: null },
+          revokedAt: null,
+        } },
+        marketingWithdrawnAt: null,
+      },
+      data: { marketingWithdrawnAt: FIXED_NOW },
+    });
+    expect(mocks.withdrawWaitlist.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.createConsentSync.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("does not modify waitlist records on an unverified shopper withdrawal", async () => {
+    mocks.findShopper.mockResolvedValue(shopper({ emailVerifiedAt: null }));
+    const response = await PATCH(makePatchRequest({ marketingConsent: false }));
+    expect(response.status).toBe(200);
+    expect(mocks.withdrawWaitlist).not.toHaveBeenCalled();
+  });
+
+  it("rechecks owned waitlist suppression on repeated explicit withdrawal", async () => {
+    mocks.findConsentSync.mockResolvedValue({ reason: "ACCOUNT_OPT_OUT" });
+    const response = await PATCH(makePatchRequest({ marketingConsent: false }));
+    expect(response.status).toBe(200);
+    expect(mocks.withdrawWaitlist).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ where: expect.objectContaining({ marketingWithdrawnAt: null }) })
+    );
+    expect(mocks.createConsentSync).not.toHaveBeenCalled();
+  });
+
+  it("does not clear historical waitlist withdrawal when opting in", async () => {
+    const response = await PATCH(makePatchRequest({ marketingConsent: true }));
+    expect(response.status).toBe(200);
+    expect(mocks.withdrawWaitlist).not.toHaveBeenCalled();
+  });
+
+  it("does not acknowledge withdrawal when the waitlist update fails", async () => {
+    mocks.withdrawWaitlist.mockRejectedValueOnce(new Error("MOCK_WAITLIST_FAILURE"));
+    const response = await PATCH(makePatchRequest({ marketingConsent: false }));
+    expect(response.status).toBe(500);
+    expect(mocks.createConsentSync).not.toHaveBeenCalled();
   });
 
   it("returns 404 when the shopper is missing", async () => {

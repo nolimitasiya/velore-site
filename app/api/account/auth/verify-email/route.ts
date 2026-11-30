@@ -9,6 +9,7 @@ import {
 } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { redeemWaitlistInvitation } from "@/lib/waitlist/redeemInvitation";
 import {
   isShopperMarketingEligible,
 } from "@/lib/marketing/shopperMarketingEligibility";
@@ -252,6 +253,14 @@ export async function POST(req: NextRequest) {
             "SHOPPER_VERIFICATION_STATE_CHANGED"
           );
         }
+
+        // Redeem the invitation only after successful verification.
+        // Both operations remain inside the same transaction.
+        await redeemWaitlistInvitation(tx, {
+          shopperId: shopper.id,
+          email: shopper.email,
+          verifiedAt: now,
+        });
 
         await tx.shopperEmailVerification.updateMany({
           where: {

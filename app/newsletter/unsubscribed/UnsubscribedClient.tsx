@@ -38,12 +38,7 @@ export default function UnsubscribedClient() {
           Back to home
         </button>
 
-        <button
-          onClick={() => router.push("/products")}
-          className="rounded-md border px-4 py-2"
-        >
-          Browse products
-        </button>
+
       </div>
     </div>
   );
