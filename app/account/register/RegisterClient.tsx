@@ -25,6 +25,9 @@ export default function RegisterClient() {
     "none" | "loading" | "valid" | "invalid"
   >("none");
 
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [email, setEmail] = useState("");
   const [validatedToken, setValidatedToken] = useState<string | null>(null);
   useEffect(() => {
     if (!invitationReady) return;
@@ -98,9 +101,6 @@ export default function RegisterClient() {
       cancelled = true;
     };
   }, [invitationToken, invitationReady]);
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [dateOfBirth, setDateOfBirth] =  useState("");
   const [marketingConsent, setMarketingConsent] = useState(false);

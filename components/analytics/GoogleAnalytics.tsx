@@ -149,6 +149,8 @@ function configureAnalytics(): void {
   function pushConfiguration(
     ..._command: unknown[]
   ): void {
+    // Preserve the arguments object used by the analytics command queue.
+    void _command;
     if (
       !activeConsent ||
       !scriptReady ||

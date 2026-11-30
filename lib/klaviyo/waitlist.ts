@@ -19,5 +19,6 @@ export async function syncWaitlistSubscriberToKlaviyo(
     attribution?: WaitlistAttribution;
   }
 ): Promise<void> {
+  void _params;
   throw new Error("WAITLIST_MARKETING_SYNC_RETIRED");
 }

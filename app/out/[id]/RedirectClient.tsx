@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { hasClientAnalyticsConsent } from "@/lib/analytics/clientConsent";
 import { ANALYTICS_COOKIE_RESPONSE_LOCK } from "@/lib/analytics/clientAnalyticsCookieBarrier";
 import { readAnalyticsConsentRevision } from "@/lib/analytics/clientConsentSync";
@@ -22,12 +22,15 @@ export default function RedirectClient({
   const hasStarted = useRef(false);
   const mountedRef = useRef(false);
   const analyticsEligibleRef = useRef(analyticsEligible);
-  analyticsEligibleRef.current = analyticsEligible;
   const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
 
   const [error, setError] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    analyticsEligibleRef.current = analyticsEligible;
+  }, [analyticsEligible]);
 
   useEffect(() => {
     mountedRef.current = true;
