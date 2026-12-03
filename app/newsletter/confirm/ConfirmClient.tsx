@@ -3,14 +3,20 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-type Status = "ok" | "invalid" | "missing";
+type Status = "ok" | "invalid" | "missing" | "marketing-preferences";
 
 export default function ConfirmClient() {
   const sp = useSearchParams();
 
   const raw = sp.get("status");
   const status: Status =
-    raw === "ok" || raw === "invalid" || raw === "missing" ? raw : "missing";
+    raw === "success" || raw === "ok"
+      ? "ok"
+      : raw === "invalid" ||
+          raw === "missing" ||
+          raw === "marketing-preferences"
+        ? raw
+        : "missing";
 
   const copy: Record<Status, { eyebrow: string; title: string; body: string }> = {
     ok: {
@@ -22,6 +28,11 @@ export default function ConfirmClient() {
       eyebrow: "Something went wrong",
       title: "Link expired or already used",
       body: "This confirmation link has already been used or has expired. Subscribe again to get a fresh one.",
+    },
+    "marketing-preferences": {
+      eyebrow: "Your preferences",
+      title: "Subscription not confirmed",
+      body: "Your current marketing preferences prevent this newsletter subscription from being confirmed. You can review your marketing preferences in your Veilora Club account.",
     },
     missing: {
       eyebrow: "Something went wrong",
