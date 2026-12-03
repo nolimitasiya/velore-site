@@ -5,6 +5,7 @@ vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({
   findShopper: vi.fn(),
+  claimInvitation: vi.fn(),
   createShopper: vi.fn(),
   createVerification: vi.fn(),
   updateVerification: vi.fn(),
@@ -53,6 +54,10 @@ vi.mock("@/lib/auth/shopperEmailVerificationCode", () => ({
     () => new Date("2026-11-11T12:10:00.000Z"),
   ),
 }));
+vi.mock("@/lib/waitlist/claimInvitation", () => ({
+  claimWaitlistInvitation: mocks.claimInvitation,
+}));
+
 import { POST } from "./route";
 
 const FIXED_NOW = new Date("2026-11-11T12:00:00.000Z");
@@ -105,6 +110,9 @@ function shopperCreationData() {
 
 function expectNoAccountCreation() {
   expect(mocks.findShopper).not.toHaveBeenCalled();
+  expect(mocks.hashPassword).not.toHaveBeenCalled();
+  expect(mocks.claimInvitation).not.toHaveBeenCalled();
+  expect(mocks.setSessionCookie).not.toHaveBeenCalled();
   expect(mocks.transaction).not.toHaveBeenCalled();
   expect(mocks.createShopper).not.toHaveBeenCalled();
   expect(mocks.createVerification).not.toHaveBeenCalled();
@@ -115,6 +123,9 @@ function expectNoAccountCreation() {
 describe("shopper registration marketing consent", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubEnv("LAUNCH_MODE", "false");
+    vi.stubEnv("EARLY_ACCESS_MODE", "false");
+    mocks.claimInvitation.mockResolvedValue(undefined);
     vi.useFakeTimers();
     vi.setSystemTime(FIXED_NOW);
 
@@ -154,6 +165,7 @@ describe("shopper registration marketing consent", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -319,6 +331,147 @@ describe("shopper registration marketing consent", () => {
     const response = await register({
       dateOfBirth: "2000-02-30",
       marketingConsent: true,
+    });
+
+    expect(response.status).toBe(400);
+    expectNoAccountCreation();
+  });
+
+  it.each([undefined, "a".repeat(64), "invalid", null])(
+    "blocks pre-launch registration for invitation input %s",
+    async (invitationToken) => {
+      vi.stubEnv("LAUNCH_MODE", "true");
+      vi.stubEnv("EARLY_ACCESS_MODE", "false");
+
+      const response = await register({ invitationToken });
+
+      expect(response.status).toBe(403);
+      expectNoAccountCreation();
+    }
+  );
+
+  it("blocks pre-launch registration before parsing the request body", async () => {
+    vi.stubEnv("LAUNCH_MODE", "true");
+    vi.stubEnv("EARLY_ACCESS_MODE", "false");
+
+    const req = makeRequest(validRegistration);
+    const parseBody = vi.spyOn(req, "json");
+
+    const response = await POST(req);
+
+    expect(response.status).toBe(403);
+    expect(parseBody).not.toHaveBeenCalled();
+    expectNoAccountCreation();
+  });
+
+  it("blocks ordinary registration during early access", async () => {
+    vi.stubEnv("LAUNCH_MODE", "true");
+    vi.stubEnv("EARLY_ACCESS_MODE", "true");
+
+    const response = await register();
+
+    expect(response.status).toBe(403);
+    expectNoAccountCreation();
+  });
+
+  it.each([null, "", "invalid", 123])(
+    "rejects malformed early-access invitation %s",
+    async (invitationToken) => {
+      vi.stubEnv("LAUNCH_MODE", "true");
+      vi.stubEnv("EARLY_ACCESS_MODE", "true");
+
+      const response = await register({ invitationToken });
+
+      expect(response.status).toBe(400);
+      expectNoAccountCreation();
+    }
+  );
+
+  it.each(["EARLY_ACCESS", "PUBLIC"])(
+    "preserves successful invited registration in %s",
+    async (phase) => {
+      vi.stubEnv(
+        "LAUNCH_MODE",
+        phase === "PUBLIC" ? "false" : "true"
+      );
+      vi.stubEnv(
+        "EARLY_ACCESS_MODE",
+        phase === "EARLY_ACCESS" ? "true" : "false"
+      );
+
+      const invitationToken = "a".repeat(64);
+
+      const response = await register({ invitationToken });
+
+      expect(response.status).toBe(200);
+      expect(mocks.transaction).toHaveBeenCalledTimes(1);
+
+      expect(mocks.claimInvitation).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Object),
+        {
+          token: invitationToken,
+          email: validRegistration.email,
+          shopperId: "shopper-consent-test-id",
+        }
+      );
+
+      expect(mocks.sendVerification).toHaveBeenCalledTimes(1);
+      expect(mocks.createSession).toHaveBeenCalledTimes(1);
+
+      expect(
+        mocks.claimInvitation.mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        mocks.sendVerification.mock.invocationCallOrder[0]
+      );
+    }
+  );
+
+  it.each(["EARLY_ACCESS", "PUBLIC"])(
+    "rejects a failed invitation claim before email or session creation in %s",
+    async (phase) => {
+      vi.stubEnv(
+        "LAUNCH_MODE",
+        phase === "PUBLIC" ? "false" : "true"
+      );
+      vi.stubEnv(
+        "EARLY_ACCESS_MODE",
+        phase === "EARLY_ACCESS" ? "true" : "false"
+      );
+
+      mocks.claimInvitation.mockRejectedValue(
+        new Error("WAITLIST_INVITATION_INVALID")
+      );
+
+      const response = await register({
+        invitationToken: "a".repeat(64),
+      });
+
+      expect(response.status).toBe(400);
+
+      expect(await response.json()).toEqual({
+        error: "This invitation is invalid or unavailable.",
+      });
+
+      expect(mocks.transaction).toHaveBeenCalledTimes(1);
+      expect(mocks.claimInvitation).toHaveBeenCalledTimes(1);
+      expect(mocks.sendVerification).not.toHaveBeenCalled();
+      expect(mocks.createSession).not.toHaveBeenCalled();
+      expect(mocks.setSessionCookie).not.toHaveBeenCalled();
+    }
+  );
+
+  it("preserves ordinary public registration without claiming an invitation", async () => {
+    const response = await register();
+
+    expect(response.status).toBe(200);
+    expect(mocks.createShopper).toHaveBeenCalledTimes(1);
+    expect(mocks.claimInvitation).not.toHaveBeenCalled();
+    expect(mocks.sendVerification).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a malformed supplied invitation during public launch", async () => {
+    const response = await register({
+      invitationToken: "invalid",
     });
 
     expect(response.status).toBe(400);

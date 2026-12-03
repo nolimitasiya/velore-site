@@ -364,6 +364,19 @@ export default function Gate() {
                 className="w-full rounded border border-[#EDE6DC] bg-[#FAF8F5] px-4 py-3.5 text-sm text-[#1a0a0e] placeholder:text-[#a89280] outline-none focus:border-[#7A2A3A]"
               />
 
+              <p className="text-xs leading-relaxed text-[#6b5c4e]">
+                By joining the waitlist, you agree to receive a welcome
+                email and be notified when Veilora Club launches.
+                Please see our{" "}
+                <a
+                  href="/privacy-policy"
+                  className="text-[#7A2A3A] underline underline-offset-4"
+                >
+                  Privacy Policy
+                </a>{" "}
+                for information on how we handle your personal data.
+              </p>
+
               <button
                 type="submit"
                 disabled={shopperStatus === "loading"}
@@ -435,7 +448,21 @@ export default function Gate() {
             </a>
           </div>
         </div>
-              <div className="mt-5 text-center"><CookieSettings /></div>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm text-[#7A2A3A]">
+          <a
+            href="/privacy-policy"
+            className="underline underline-offset-4 transition hover:opacity-70"
+          >
+            Privacy Policy
+          </a>
+          <a
+            href="/cookie-policy"
+            className="underline underline-offset-4 transition hover:opacity-70"
+          >
+            Cookie Policy
+          </a>
+          <CookieSettings />
+        </div>
 </footer>
     </main>
   );

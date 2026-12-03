@@ -1,5 +1,8 @@
 import Link from "next/link";
-import SiteShell from "@/components/SiteShell";
+import LegalPageShell from "@/components/LegalPageShell";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 function PolicySection({
   title,
@@ -18,7 +21,7 @@ function PolicySection({
 
 export default function PrivacyPolicyPage() {
   return (
-    <SiteShell>
+    <LegalPageShell>
       <section className="mx-auto w-full max-w-[1800px] px-8 py-16 md:py-24">
         <div className="mx-auto max-w-3xl text-center">
           <p className="mb-4 text-sm uppercase tracking-[0.18em] text-black/50">
@@ -165,11 +168,17 @@ export default function PrivacyPolicyPage() {
 
           <PolicySection title="5 HOW YOUR PERSONAL DATA IS COLLECTED">
             <p>
-              We collect personal data from you directly when you place an order
-              or purchase products on our Website, contact us directly or reach
-              out to us via social media, make submissions via the Website when a
-              forum element is available, or indirectly, such as your activity
-              while using our Website.
+              We collect personal data when you join our waitlist, subscribe
+              to our newsletter, register an account, submit a brand
+              application, contact us or use the features available on our
+              Website.
+            </p>
+            <p>
+              Veilora Club is a fashion discovery platform. When you choose
+              to purchase a product, you are directed to the relevant
+              retailer&apos;s website, where the purchase takes place. The
+              retailer&apos;s own privacy policy and terms apply to that
+              transaction.
             </p>
             <p>
               We also use cookies on our Website which may collect personal
@@ -197,30 +206,50 @@ export default function PrivacyPolicyPage() {
             </p>
           </PolicySection>
 
-          <PolicySection title="7 MARKETING">
+          <PolicySection title="7 MARKETING AND COMMUNICATIONS">
             <p>
-              We intend to send you email marketing to inform you of our services
-              such as promotions.
+              Joining the Veilora Club waitlist allows us to send you a
+              welcome email and notify you when Veilora Club launches.
+              Joining the waitlist does not automatically subscribe you
+              to ongoing promotional marketing.
             </p>
             <p>
-              We will always ask you for your consent before sending you
-              marketing communications, except where you have explicitly opted-in
-              to receiving email marketing from us in the past or where you were
-              given the option to opt out when you initially signed up for your
-              account with us and you did not do so.
+              You may separately choose to receive our newsletter,
+              recommendations, promotional announcements and other
+              marketing communications. Marketing preferences are
+              optional and can be withdrawn at any time.
             </p>
-            <p>You can opt out at any time by:</p>
+            <p>
+              Registered shoppers under the age of 18 are not eligible
+              to opt in to promotional marketing.
+            </p>
+            <p>
+              You can manage or withdraw your marketing preferences
+              at any time by:
+            </p>
             <ul className="list-disc space-y-2 pl-6">
-              <li>contacting us at marketing@veiloraclub.com</li>
               <li>
-                using the ‘unsubscribe’ link included in all marketing emails
-                you may receive from us
+                using your account marketing preferences, where
+                available;
+              </li>
+              <li>
+                using the unsubscribe link included in our marketing
+                emails; or
+              </li>
+              <li>
+                contacting us at marketing@veiloraclub.com.
               </li>
             </ul>
             <p>
-              We will always treat your personal data with the utmost respect and
-              never sell or share it with other organisations for marketing
-              purposes.
+              Withdrawing marketing consent does not prevent us from
+              sending necessary account, security or service-related
+              communications, such as email verification and password
+              reset emails.
+            </p>
+            <p>
+              We will always treat your personal data with the utmost
+              respect and never sell or share it with other
+              organisations for their own marketing purposes.
             </p>
           </PolicySection>
 
@@ -410,6 +439,6 @@ export default function PrivacyPolicyPage() {
           </div>
         </div>
       </section>
-    </SiteShell>
+    </LegalPageShell>
   );
 }

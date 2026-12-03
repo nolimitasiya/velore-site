@@ -92,8 +92,22 @@ function hasDocumentConsent(): boolean {
   return reconcileDocumentWithdrawal() && hasClientAnalyticsConsent();
 }
 
+export function isExternalGoogleAnalyticsOriginAllowed(
+  origin: string,
+): boolean {
+  return (
+    origin === "https://veiloraclub.com" ||
+    origin === "https://www.veiloraclub.com"
+  );
+}
+
 function isDocumentAnalyticsAuthorized(): boolean {
-  return hasDocumentConsent() && !reloadRequired && isClientOptionalAnalyticsAuthorized();
+  return (
+    hasDocumentConsent() &&
+    !reloadRequired &&
+    isExternalGoogleAnalyticsOriginAllowed(window.location.origin) &&
+    isClientOptionalAnalyticsAuthorized()
+  );
 }
 
 function suspendAnalytics(): void {

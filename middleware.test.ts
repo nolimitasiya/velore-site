@@ -84,54 +84,54 @@ describe("middleware launch access", () => {
     }
   });
 
-  it("blocks non-allowlisted routes during PRE_LAUNCH", () => {
-    const response = middleware(makeRequest("/live"));
+  it("blocks non-allowlisted routes during PRE_LAUNCH", async () => {
+    const response = await middleware(makeRequest("/live"));
 
     expectLocked(response);
   });
 
-  it("blocks non-allowlisted routes during EARLY_ACCESS", () => {
+  it("blocks non-allowlisted routes during EARLY_ACCESS", async () => {
     setPhase("true", "true");
 
-    const response = middleware(makeRequest("/live"));
+    const response = await middleware(makeRequest("/live"));
 
     expectLocked(response);
   });
 
-  it("allows non-allowlisted routes during PUBLIC", () => {
+  it("allows non-allowlisted routes during PUBLIC", async () => {
     setPhase("false", "false");
 
-    const response = middleware(makeRequest("/live"));
+    const response = await middleware(makeRequest("/live"));
 
     expectNext(response);
   });
 
-  it("keeps PUBLIC when LAUNCH_MODE is explicitly false", () => {
+  it("keeps PUBLIC when LAUNCH_MODE is explicitly false", async () => {
     setPhase("false", "true");
 
-    const response = middleware(makeRequest("/live"));
+    const response = await middleware(makeRequest("/live"));
 
     expectNext(response);
   });
 
-  it("fails closed when LAUNCH_MODE is missing", () => {
+  it("fails closed when LAUNCH_MODE is missing", async () => {
     setPhase(undefined, undefined);
 
-    const response = middleware(makeRequest("/live"));
+    const response = await middleware(makeRequest("/live"));
 
     expectLocked(response);
   });
 
-  it("fails closed when LAUNCH_MODE has an invalid value", () => {
+  it("fails closed when LAUNCH_MODE has an invalid value", async () => {
     setPhase("unexpected", "false");
 
-    const response = middleware(makeRequest("/live"));
+    const response = await middleware(makeRequest("/live"));
 
     expectLocked(response);
   });
 
-  it("preserves the locked redirect destination", () => {
-    const response = middleware(
+  it("preserves the locked redirect destination", async () => {
+    const response = await middleware(
       makeRequest("/live?source=campaign")
     );
 
@@ -144,48 +144,48 @@ describe("middleware launch access", () => {
     );
   });
 
-  it("allows the homepage during PRE_LAUNCH", () => {
-    expectNext(middleware(makeRequest("/")));
+  it("allows the homepage during PRE_LAUNCH", async () => {
+    expectNext(await middleware(makeRequest("/")));
   });
 
-  it("allows the waitlist API during PRE_LAUNCH", () => {
-    expectNext(middleware(makeRequest("/api/waitlist")));
+  it("allows the waitlist API during PRE_LAUNCH", async () => {
+    expectNext(await middleware(makeRequest("/api/waitlist")));
   });
 
-  it("allows brand applications during PRE_LAUNCH", () => {
-    expectNext(middleware(makeRequest("/brands/apply")));
+  it("allows brand applications during PRE_LAUNCH", async () => {
+    expectNext(await middleware(makeRequest("/brands/apply")));
   });
 
-  it("allows the protected Search API to reach its own guard", () => {
-    expectNext(middleware(makeRequest("/api/search")));
+  it("allows the protected Search API to reach its own guard", async () => {
+    expectNext(await middleware(makeRequest("/api/search")));
   });
 
-  it("allows storefront APIs to reach their own guards", () => {
+  it("allows storefront APIs to reach their own guards", async () => {
     expectNext(
-      middleware(makeRequest("/api/storefront/products"))
+      await middleware(makeRequest("/api/storefront/products"))
     );
   });
 
-  it("allows the Graduation Campaign page", () => {
+  it("allows the Graduation Campaign page", async () => {
     expectNext(
-      middleware(makeRequest("/campaign/graduation"))
+      await middleware(makeRequest("/campaign/graduation"))
     );
   });
 
-  it("allows the Graduation Campaign login API", () => {
+  it("allows the Graduation Campaign login API", async () => {
     expectNext(
-      middleware(makeRequest("/api/campaign/graduation-login"))
+      await middleware(makeRequest("/api/campaign/graduation-login"))
     );
   });
 
-  it("allows the Graduation Campaign logout API", () => {
+  it("allows the Graduation Campaign logout API", async () => {
     expectNext(
-      middleware(makeRequest("/api/campaign/graduation-logout"))
+      await middleware(makeRequest("/api/campaign/graduation-logout"))
     );
   });
 
-  it("redirects unauthenticated admin pages to login", () => {
-    const response = middleware(
+  it("redirects unauthenticated admin pages to login", async () => {
+    const response = await middleware(
       makeRequest("/admin/dashboard")
     );
 
@@ -197,7 +197,7 @@ describe("middleware launch access", () => {
   });
 
   it("rejects unauthenticated admin APIs", async () => {
-    const response = middleware(
+    const response = await middleware(
       makeRequest("/api/admin/products")
     );
 
@@ -206,9 +206,9 @@ describe("middleware launch access", () => {
     expect(await response.json()).toEqual({ ok: false });
   });
 
-  it("allows admin routes with a session cookie to continue", () => {
+  it("allows admin routes with a session cookie to continue", async () => {
     expectNext(
-      middleware(
+      await middleware(
         makeRequest("/admin/dashboard", {
           admin_authed: "test-session",
         })
@@ -216,8 +216,8 @@ describe("middleware launch access", () => {
     );
   });
 
-  it("redirects unauthenticated brand pages to login", () => {
-    const response = middleware(
+  it("redirects unauthenticated brand pages to login", async () => {
+    const response = await middleware(
       makeRequest("/brand/dashboard")
     );
 
@@ -229,7 +229,7 @@ describe("middleware launch access", () => {
   });
 
   it("rejects unauthenticated brand APIs", async () => {
-    const response = middleware(
+    const response = await middleware(
       makeRequest("/api/brand/products")
     );
 
@@ -238,9 +238,9 @@ describe("middleware launch access", () => {
     expect(await response.json()).toEqual({ ok: false });
   });
 
-  it("allows brand routes with a session cookie to continue", () => {
+  it("allows brand routes with a session cookie to continue", async () => {
     expectNext(
-      middleware(
+      await middleware(
         makeRequest("/brand/dashboard", {
           brand_authed: "test-session",
         })
@@ -248,8 +248,8 @@ describe("middleware launch access", () => {
     );
   });
 
-  it("redirects unauthenticated shopper account pages", () => {
-    const response = middleware(
+  it("redirects unauthenticated shopper account pages", async () => {
+    const response = await middleware(
       makeRequest("/account/profile")
     );
 
@@ -261,7 +261,7 @@ describe("middleware launch access", () => {
   });
 
   it("rejects unauthenticated shopper account APIs", async () => {
-    const response = middleware(
+    const response = await middleware(
       makeRequest("/api/account/profile")
     );
 
@@ -270,9 +270,9 @@ describe("middleware launch access", () => {
     expect(await response.json()).toEqual({ ok: false });
   });
 
-  it("allows shopper account routes with a session cookie", () => {
+  it("allows shopper account routes with a session cookie", async () => {
     expectNext(
-      middleware(
+      await middleware(
         makeRequest("/account/profile", {
           shopper_authed: "test-session",
         })
@@ -280,23 +280,23 @@ describe("middleware launch access", () => {
     );
   });
 
-  it("preserves public shopper login and registration", () => {
-    expectNext(middleware(makeRequest("/account/login")));
-    expectNext(middleware(makeRequest("/account/register")));
+  it("preserves public shopper login and registration", async () => {
+    expectNext(await middleware(makeRequest("/account/login")));
+    expectNext(await middleware(makeRequest("/account/register")));
   });
 
-  it("preserves static asset access", () => {
-    expectNext(middleware(makeRequest("/images/logo.png")));
+  it("preserves static asset access", async () => {
+    expectNext(await middleware(makeRequest("/images/logo.png")));
   });
 
-  it("preserves cron route access through middleware", () => {
-    expectNext(middleware(makeRequest("/api/cron/example")));
+  it("preserves cron route access through middleware", async () => {
+    expectNext(await middleware(makeRequest("/api/cron/example")));
   });
 
   it("preserves the recognised load-test analytics response", async () => {
     isLoadTestRequestMock.mockReturnValue(true);
 
-    const response = middleware(
+    const response = await middleware(
       makeRequest("/api/events/session")
     );
 

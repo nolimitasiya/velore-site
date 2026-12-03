@@ -9,11 +9,6 @@ import {
 } from "react";
 
 import {
-  ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
-  hasClientLaunchAnalyticsEligibility,
-} from "@/lib/analytics/clientLaunchEligibility";
-
-import {
   ANALYTICS_CONSENT_CHANGED_EVENT,
 } from "@/lib/analytics/clientConsent";
 
@@ -26,6 +21,10 @@ import {
 export const COOKIE_SETTINGS_CHANGED_EVENT =
   "veilora:cookie-settings-changed";
 
+// UI completion only. Never use this event to authorize analytics.
+export const COOKIE_SETTINGS_SAVED_EVENT =
+  "veilora:cookie-settings-saved";
+
 let openSettingsCount = 0;
 
 export function isCookieSettingsOpen(): boolean {
@@ -36,20 +35,6 @@ function notifySettingsChanged() {
   window.dispatchEvent(
     new Event(COOKIE_SETTINGS_CHANGED_EVENT),
   );
-}
-
-function subscribeEligibility(listener: () => void) {
-  window.addEventListener(
-    ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
-    listener,
-  );
-
-  return () => {
-    window.removeEventListener(
-      ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
-      listener,
-    );
-  };
 }
 
 function subscribePreference(listener: () => void) {
@@ -83,12 +68,6 @@ export default function CookieSettings() {
 
   const [error, setError] =
     useState<string | null>(null);
-
-  const eligible = useSyncExternalStore(
-    subscribeEligibility,
-    hasClientLaunchAnalyticsEligibility,
-    () => false,
-  );
 
   const preference = useSyncExternalStore(
     subscribePreference,
@@ -140,13 +119,6 @@ export default function CookieSettings() {
     next: AnalyticsConsentPreference,
   ) {
     if (
-      next === "accepted" &&
-      !hasClientLaunchAnalyticsEligibility()
-    ) {
-      return;
-    }
-
-    if (
       pendingRef.current !== null &&
       !(
         pendingRef.current === "accepted" &&
@@ -174,6 +146,10 @@ export default function CookieSettings() {
       }
 
       if (result.ok) {
+        window.dispatchEvent(
+          new Event(COOKIE_SETTINGS_SAVED_EVENT),
+        );
+
         dialogRef.current?.close();
         return;
       }
@@ -217,7 +193,7 @@ export default function CookieSettings() {
       </button>
 
       <dialog
-        ref={dialogRef}
+        ref={dialogRef} data-vc-cookie-settings=""
         aria-labelledby={titleId}
         onClose={handleClose}
         onCancel={(event) => {
@@ -296,13 +272,6 @@ export default function CookieSettings() {
             </strong>
           </p>
 
-          {!eligible && (
-            <p className="mt-3 text-sm leading-6 text-[#7B2D3E]">
-              Analytics cookies are currently disabled.
-              You can still withdraw any previously
-              granted consent.
-            </p>
-          )}
         </section>
 
         {error && (
@@ -332,7 +301,7 @@ export default function CookieSettings() {
 
           <button
             type="button"
-            disabled={!eligible || pending !== null}
+            disabled={pending !== null}
             onClick={() => void choose("accepted")}
             className={buttonClass}
           >

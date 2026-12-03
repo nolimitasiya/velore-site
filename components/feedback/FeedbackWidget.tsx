@@ -80,7 +80,7 @@ const shopper = useFeedbackShopper(
   return (
     <div
       ref={containerRef}
-      className={`fixed z-[90] ${
+      className={`fixed z-[90] [body:has([data-vc-cookie-banner])_&]:hidden [body:has(dialog[data-vc-cookie-settings][open])_&]:hidden ${
         open
         ? "inset-x-4 bottom-4 md:inset-x-auto md:bottom-6 md:right-6"
         : "bottom-6 right-6"

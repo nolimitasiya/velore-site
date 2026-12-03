@@ -6,6 +6,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { claimWaitlistInvitation } from "@/lib/waitlist/claimInvitation";
+import { resolveShopperRegistrationAuthorization } from "@/lib/launch/registrationPolicy";
 
 import {
   validatePassword,
@@ -33,6 +34,29 @@ export async function POST(
   req: NextRequest
 ) {
   try {
+    const launchEnvironment = {
+      LAUNCH_MODE: process.env.LAUNCH_MODE,
+      EARLY_ACCESS_MODE: process.env.EARLY_ACCESS_MODE,
+    };
+
+    const initialAuthorization =
+      resolveShopperRegistrationAuthorization(
+        launchEnvironment,
+        undefined
+      );
+
+    if (
+      !initialAuthorization.allowed &&
+      initialAuthorization.reason === "registration_closed"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Shopper registration is not open yet. Please join our waitlist.",
+        },
+        { status: 403 }
+      );
+    }
 
     const selectedCountry =
   req.cookies
@@ -52,18 +76,45 @@ export async function POST(
       invitationToken,
     } = await req.json();
 
-    if (
-      invitationToken !== undefined &&
-      (
-        typeof invitationToken !== "string" ||
-        !/^[a-f0-9]{64}$/.test(invitationToken)
-      )
-    ) {
+    const registrationAuthorization =
+      resolveShopperRegistrationAuthorization(
+        launchEnvironment,
+        invitationToken
+      );
+
+    if (!registrationAuthorization.allowed) {
+      if (
+        registrationAuthorization.reason ===
+        "invalid_invitation"
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "This invitation is invalid or unavailable.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (
+        registrationAuthorization.reason ===
+        "invitation_required"
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "Early access requires a valid invitation. Please join our waitlist.",
+          },
+          { status: 403 }
+        );
+      }
+
       return NextResponse.json(
         {
-          error: "This invitation is invalid or unavailable.",
+          error:
+            "Shopper registration is not open yet. Please join our waitlist.",
         },
-        { status: 400 }
+        { status: 403 }
       );
     }
 

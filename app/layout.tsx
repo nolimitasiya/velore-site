@@ -9,7 +9,6 @@ import {
 
 import localFont from "next/font/local";
 import AnalyticsLaunchEligibilityController from "@/components/analytics/AnalyticsLaunchEligibilityController";
-import AnalyticsSessionBootstrap from "@/components/analytics/AnalyticsSessionBootstrap";
 
 const heading = Abril_Fatface({
   weight: "400",
@@ -96,7 +95,6 @@ export default function RootLayout({
     >
       <body className="min-h-screen w-full bg-white font-body text-black">
           <AnalyticsLaunchEligibilityController />
-          <AnalyticsSessionBootstrap />
             {children}
       </body>
    </html>

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveWaitlistInvitation } from "@/lib/waitlist/resolveInvitation";
+import { resolveShopperRegistrationAuthorization } from "@/lib/launch/registrationPolicy";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +10,24 @@ const NO_STORE = {
 
 export async function POST(req: NextRequest) {
   try {
+    const authorization = resolveShopperRegistrationAuthorization(
+      {
+        LAUNCH_MODE: process.env.LAUNCH_MODE,
+        EARLY_ACCESS_MODE: process.env.EARLY_ACCESS_MODE,
+      },
+      undefined
+    );
+
+    if (
+      !authorization.allowed &&
+      authorization.reason === "registration_closed"
+    ) {
+      return NextResponse.json(
+        { error: "Shopper registration is not open yet." },
+        { status: 403, headers: NO_STORE }
+      );
+    }
+
     const body = await req.json().catch(() => null);
 
     const token = body?.token;

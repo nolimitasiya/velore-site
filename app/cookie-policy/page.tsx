@@ -1,8 +1,11 @@
-import SiteShell from "@/components/SiteShell";
+import LegalPageShell from "@/components/LegalPageShell";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export default function CookiePolicyPage() {
   return (
-    <SiteShell>
+    <LegalPageShell>
       <section className="mx-auto w-full max-w-[1800px] px-8 py-16 md:py-24">
         <div className="mx-auto max-w-3xl text-center">
           <p className="mb-4 text-sm uppercase tracking-[0.18em] text-black/50">
@@ -32,151 +35,371 @@ export default function CookiePolicyPage() {
 
           {/* 1 COOKIES */}
           <div>
-            <h2 className="font-heading text-xl text-black">1 COOKIES</h2>
+            <h2 className="font-heading text-xl text-black">
+              1 COOKIES AND SIMILAR TECHNOLOGIES
+            </h2>
+
             <p className="mt-4">
-              A cookie is a small text file which is placed onto your device
-              (e.g. your smartphone or other electronic device) when you use our
-              Website. When we use cookies on our Website, you will always be
-              informed by a pop-up within the Website.
+              Cookies are small text files stored on your device when
+              you use a website. We also use other browser storage
+              technologies, including local storage and session
+              storage.
             </p>
+
             <p className="mt-4">
-              Cookies help us to recognise you and your device and allow us to
-              store some information about your preferences or past actions,
-              including your location data.
+              These technologies support account access, security,
+              website preferences and, where permitted, optional
+              analytics. Different features may use different
+              storage technologies.
             </p>
+
             <p className="mt-4">
-              For example, we may monitor how many times you use our Website,
-              which parts of the Website you go to, and location data. This
-              information helps us understand how users interact with the
-              Website. Some of this data will be aggregated or statistical,
-              meaning we cannot identify you individually.
+              During restricted pre-launch access, optional
+              behavioural analytics are not activated. A cookie
+              preference banner may be displayed when you access
+              the storefront and have not already recorded a
+              preference.
             </p>
+
             <p className="mt-4">
-              For further information on cookies generally, including how to
-              control and manage them, please visit
-              www.aboutcookies.org or www.allaboutcookies.org.
+              You can access Cookie Settings to manage your
+              optional analytics preferences, including when the
+              preference banner is not displayed.
             </p>
           </div>
 
           {/* 2 CONSENT */}
           <div>
             <h2 className="font-heading text-xl text-black">
-              2 CONSENT TO USE COOKIES AND CHANGING SETTINGS
+              2 CONSENT AND MANAGING YOUR PREFERENCES
             </h2>
+
             <p className="mt-4">
-              We will ask for your consent to place cookies or other similar
-              technologies on your device, except where they are essential for
-              us to provide you with a service that you have requested.
+              We use storage technologies to provide account
+              access, maintain security, remember your privacy
+              choices and support website features you use.
             </p>
+
             <p className="mt-4">
-              You can withdraw consent or manage your preferences at any time
-              using the cookie tool available on our Website. You may need to
-              refresh the Website for changes to take effect.
+              Optional analytics require your consent and are
+              subject to the access and analytics permissions
+              applicable to the Website. Accepting optional
+              analytics does not override restricted access
+              or enable tracking where analytics are unavailable.
+            </p>
+
+            <p className="mt-4">
+              You can accept or reject optional analytics and
+              change your preference through Cookie Settings.
+              Withdrawing consent stops further optional analytics
+              processing under that preference and triggers
+              the removal of supported analytics storage.
+            </p>
+
+            <p className="mt-4">
+              Cookie preferences are separate from email
+              marketing preferences. Accepting optional analytics
+              does not subscribe you to promotional emails.
             </p>
           </div>
 
           {/* 3 TABLE */}
           <div>
             <h2 className="font-heading text-xl text-black">
-              3 OUR USE OF COOKIES
+              3 OUR USE OF COOKIES AND BROWSER STORAGE
             </h2>
 
+            <p className="mt-4">
+              The following table describes the principal storage
+              technologies used by Veilora Club. Some are only
+              used when you access particular features or sign
+              into an account.
+            </p>
+
             <div className="mt-6 overflow-x-auto">
-              <table className="w-full border border-black/10 text-sm">
+              <table className="w-full min-w-[720px] border border-black/10 text-sm">
                 <thead className="bg-black/5 text-left">
                   <tr>
-                    <th className="p-3">Type</th>
-                    <th className="p-3">Name</th>
-                    <th className="p-3">Purpose</th>
-                    <th className="p-3">Consent</th>
+                    <th scope="col" className="p-3">Category</th>
+                    <th scope="col" className="p-3">Identifier</th>
+                    <th scope="col" className="p-3">Purpose</th>
+                    <th scope="col" className="p-3">Duration</th>
                   </tr>
                 </thead>
+
                 <tbody className="divide-y">
                   <tr>
-                    <td className="p-3">
-                      Strictly Necessary Cookies
-                    </td>
-                    <td className="p-3">dalra_cookie_consent</td>
-                    <td className="p-3">
-                      Stores user cookie preferences.
+                    <td className="p-3">Privacy preferences</td>
+                    <td className="p-3 break-all">
+                      vc_cookie_consent
                     </td>
                     <td className="p-3">
-                      Essential – no consent required
-                    </td>
-                  </tr>
-
-                  <tr>
-                    <td className="p-3">Analytics (Google Analytics)</td>
-                    <td className="p-3">_ga</td>
-                    <td className="p-3">
-                      Tracks users and sessions for analytics.
+                      Remembers your optional analytics choice.
                     </td>
                     <td className="p-3">
-                      Consent required
+                      365 days
                     </td>
                   </tr>
 
                   <tr>
-                    <td className="p-3">Analytics</td>
-                    <td className="p-3">_gid</td>
-                    <td className="p-3">
-                      Tracks users for a short period.
+                    <td className="p-3">Authentication</td>
+                    <td className="p-3 break-all">
+                      shopper_authed
                     </td>
-                    <td className="p-3">Consent required</td>
+                    <td className="p-3">
+                      Supports authenticated shopper accounts.
+                    </td>
+                    <td className="p-3">30 days</td>
                   </tr>
 
                   <tr>
-                    <td className="p-3">Analytics</td>
-                    <td className="p-3">__gat</td>
-                    <td className="p-3">
-                      Limits request rate on high traffic sites.
+                    <td className="p-3">Authentication</td>
+                    <td className="p-3 break-all">
+                      admin_authed, brand_authed, brand_id
                     </td>
-                    <td className="p-3">Consent required</td>
+                    <td className="p-3">
+                      Supports administrator and brand account
+                      access and account context.
+                    </td>
+                    <td className="p-3">12 hours</td>
                   </tr>
 
                   <tr>
-                    <td className="p-3">Affiliate / Tracking</td>
-                    <td className="p-3">
-                      utm_source, utm_medium, utm_campaign
+                    <td className="p-3">Restricted access</td>
+                    <td className="p-3 break-all">
+                      graduation_campaign_authed
                     </td>
                     <td className="p-3">
-                      Tracks traffic sources and campaigns.
+                      Supports access to restricted campaign
+                      content when available.
                     </td>
-                    <td className="p-3">Consent required</td>
+                    <td className="p-3">12 hours</td>
                   </tr>
 
                   <tr>
-                    <td className="p-3">Affiliate / Tracking</td>
-                    <td className="p-3">vc_affiliate_id</td>
-                    <td className="p-3">
-                      Tracks referrals for commission attribution.
+                    <td className="p-3">Website preferences</td>
+                    <td className="p-3 break-all">
+                      vc_country, vc_currency,
+                      dalra_country, dalra_currency
                     </td>
-                    <td className="p-3">Consent required</td>
+                    <td className="p-3">
+                      Remembers country and currency preferences,
+                      including compatibility with earlier
+                      versions of the Website.
+                    </td>
+                    <td className="p-3">365 days</td>
                   </tr>
 
                   <tr>
-                    <td className="p-3">Performance</td>
-                    <td className="p-3">vc_session</td>
-                    <td className="p-3">
-                      Maintains session state and functionality.
+                    <td className="p-3">Website preferences</td>
+                    <td className="p-3 break-all">
+                      vc_prefs_dismissed
                     </td>
-                    <td className="p-3">Consent required</td>
+                    <td className="p-3">
+                      Remembers dismissal of the website
+                      preferences prompt.
+                    </td>
+                    <td className="p-3">365 days</td>
                   </tr>
 
                   <tr>
-                    <td className="p-3">Third-Party</td>
-                    <td className="p-3">External retailers</td>
-                    <td className="p-3">
-                      Third-party sites may set cookies when users click
-                      affiliate links.
+                    <td className="p-3">Optional analytics</td>
+                    <td className="p-3 break-all">
+                      vc_session
                     </td>
-                    <td className="p-3">Consent required</td>
+                    <td className="p-3">
+                      Identifies an analytics session when
+                      optional analytics are authorised.
+                    </td>
+                    <td className="p-3">30 minutes</td>
+                  </tr>
+
+                  <tr>
+                    <td className="p-3">Optional analytics</td>
+                    <td className="p-3 break-all">
+                      vc_attribution
+                    </td>
+                    <td className="p-3">
+                      Retains acquisition source and campaign
+                      information for authorised analytics.
+                    </td>
+                    <td className="p-3">30 days</td>
+                  </tr>
+
+                  <tr>
+                    <td className="p-3">Optional analytics</td>
+                    <td className="p-3 break-all">
+                      vc_diary_read_*
+                    </td>
+                    <td className="p-3">
+                      Helps prevent repeated counting of an
+                      editorial article read.
+                    </td>
+                    <td className="p-3">24 hours</td>
+                  </tr>
+
+                  <tr>
+                    <td className="p-3">
+                      Optional third-party analytics
+                    </td>
+                    <td className="p-3 break-all">
+                      Google Analytics cookies, including _ga
+                      and _ga_*
+                    </td>
+                    <td className="p-3">
+                      Measures website usage when Google
+                      Analytics is configured and authorised.
+                    </td>
+                    <td className="p-3">
+                      Depends on the applicable Google
+                      Analytics configuration
+                    </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-          </div>
 
+            <h3 className="mt-8 font-heading text-lg text-black">
+              Other browser storage
+            </h3>
+
+            <p className="mt-4">
+              Local storage can remain on your device between
+              visits. Session storage generally remains available
+              during the browser tab&apos;s session. Browser
+              settings and storage removal may affect availability.
+            </p>
+
+            <div className="mt-6 overflow-x-auto">
+              <table className="w-full min-w-[720px] border border-black/10 text-sm">
+                <thead className="bg-black/5 text-left">
+                  <tr>
+                    <th scope="col" className="p-3">Identifier</th>
+                    <th scope="col" className="p-3">Storage</th>
+                    <th scope="col" className="p-3">Purpose</th>
+                    <th scope="col" className="p-3">Duration</th>
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y">
+                  <tr>
+                    <td className="p-3 break-all">
+                      vc:analytics-consent:revision:v1,
+                      vc:analytics-consent:withdrawal:v1,
+                      vc:analytics-consent:ack:v1,
+                      vc:analytics-consent:unsafe:v1
+                    </td>
+                    <td className="p-3">Local storage</td>
+                    <td className="p-3">
+                      Coordinates privacy preferences and
+                      withdrawal across browser tabs.
+                    </td>
+                    <td className="p-3">
+                      No fixed automatic expiry configured
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td className="p-3 break-all">
+                      vc_prefs_modal_handled,
+                      vc_newsletter_modal_handled,
+                      velore_newsletter_dismissed_v1
+                    </td>
+                    <td className="p-3">Local storage</td>
+                    <td className="p-3">
+                      Coordinates website prompts and remembers
+                      dismissal choices.
+                    </td>
+                    <td className="p-3">
+                      No fixed automatic expiry configured
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td className="p-3 break-all">
+                      dalra_location
+                    </td>
+                    <td className="p-3">Local storage</td>
+                    <td className="p-3">
+                      Remembers country and currency preferences.
+                    </td>
+                    <td className="p-3">
+                      No fixed automatic expiry configured
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td className="p-3 break-all">
+                      dalra_recent_searches
+                    </td>
+                    <td className="p-3">Local storage</td>
+                    <td className="p-3">
+                      Remembers up to six recent searches
+                      in the mobile search interface.
+                    </td>
+                    <td className="p-3">
+                      No fixed automatic expiry configured
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td className="p-3 break-all">
+                      vc_ecb_rates
+                    </td>
+                    <td className="p-3">Session storage</td>
+                    <td className="p-3">
+                      Caches currency exchange rates.
+                    </td>
+                    <td className="p-3">
+                      Browser session; cached rates checked
+                      for freshness after 12 hours
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td className="p-3 break-all">
+                      vc_diary_sent_*
+                    </td>
+                    <td className="p-3">Session storage</td>
+                    <td className="p-3">
+                      Optional analytics marker that helps
+                      prevent repeated article-read events.
+                    </td>
+                    <td className="p-3">Browser session</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3 className="mt-8 font-heading text-lg text-black">
+              Acquisition and external retailer links
+            </h3>
+
+            <p className="mt-4">
+              Campaign parameters, including utm_source,
+              utm_medium and utm_campaign, may appear in
+              website addresses. These parameters are not
+              themselves cookies. Individual acquisition
+              attribution through our optional analytics
+              is subject to applicable analytics permissions.
+            </p>
+
+            <p className="mt-4">
+              Veilora Club may receive commission when you
+              purchase through eligible retailer links.
+              When you leave Veilora Club for a retailer&apos;s
+              website, that retailer or its affiliate providers
+              may use their own cookies and tracking
+              technologies.
+            </p>
+
+            <p className="mt-4">
+              External websites have their own privacy
+              information and cookie controls. Your Veilora
+              Club cookie preferences do not automatically
+              control storage on those external websites.
+            </p>
+          </div>
           {/* 4 TURN OFF */}
           <div>
             <h2 className="font-heading text-xl text-black">
@@ -211,6 +434,6 @@ export default function CookiePolicyPage() {
           </div>
         </div>
       </section>
-    </SiteShell>
+    </LegalPageShell>
   );
 }

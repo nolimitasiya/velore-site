@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://www.veiloraclub.com/"}
 
 import { StrictMode } from "react";
 
@@ -1064,5 +1065,48 @@ describe("Google Analytics launch eligibility lifecycle", () => {
 
     expect(cookieSetter).not.toHaveBeenCalled();
     expect(document.cookie).toBe("vc_cookie_consent=accepted");
+  });
+});
+
+describe("External Google Analytics origin isolation", () => {
+  it.each([
+    "https://veiloraclub.com",
+    "https://www.veiloraclub.com",
+  ])("permits the approved production origin %s", async (origin) => {
+    const { isExternalGoogleAnalyticsOriginAllowed } =
+      await import("./GoogleAnalytics");
+
+    expect(isExternalGoogleAnalyticsOriginAllowed(origin)).toBe(true);
+  });
+
+  it.each([
+    "http://localhost:3107",
+    "http://127.0.0.1:3107",
+    "https://localhost",
+    "http://veiloraclub.com",
+    "http://www.veiloraclub.com",
+    "https://www.veiloraclub.com:3107",
+    "https://velore-site-preview.vercel.app",
+    "https://preview.veiloraclub.com",
+    "https://veiloraclub.com.example.com",
+    "https://untrusted.example",
+    "",
+    "null",
+  ])("denies the non-production origin %s", async (origin) => {
+    const { isExternalGoogleAnalyticsOriginAllowed } =
+      await import("./GoogleAnalytics");
+
+    expect(isExternalGoogleAnalyticsOriginAllowed(origin)).toBe(false);
+  });
+
+  it("runs the existing GA lifecycle against the approved origin", () => {
+    expect(window.location.origin).toBe(
+      "https://www.veiloraclub.com",
+    );
+
+    accept();
+    render(<Analytics />);
+
+    expect(scripts()).toHaveLength(1);
   });
 });

@@ -351,7 +351,96 @@ describe("Cookie banner and settings integration", () => {
     expect(bannerIsVisible()).toBe(false);
   });
 
-  it("does not restore the banner when eligibility is lost while settings is open", () => {
+  async function establishFailedBannerChoice() {
+    mocks.apply.mockImplementationOnce(async () => {
+      // The manager has persisted rejection for safety,
+      // but has not completed the preference operation.
+      mocks.preference = "rejected";
+
+      window.dispatchEvent(
+        new Event(ANALYTICS_CONSENT_CHANGED_EVENT),
+      );
+
+      return { ok: false };
+    });
+
+    renderControls();
+    advanceBannerTimer();
+
+    expect(bannerIsVisible()).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(
+        within(
+          screen.getByTestId("banner-container"),
+        ).getByRole("button", {
+          name: "Accept optional",
+        }),
+      );
+    });
+
+    expect(mocks.apply).toHaveBeenCalledTimes(1);
+    expect(mocks.preference).toBe("rejected");
+    expect(bannerIsVisible()).toBe(true);
+
+    expect(
+      within(
+        screen.getByTestId("banner-container"),
+      ).getByRole("alert"),
+    ).toBeTruthy();
+  }
+
+  it("preserves a failed banner choice when settings closes without saving", async () => {
+    await establishFailedBannerChoice();
+
+    const dialog = openSettings();
+
+    expect(bannerIsVisible()).toBe(false);
+
+    closeSettings(dialog);
+    advanceBannerTimer();
+
+    expect(isCookieSettingsOpen()).toBe(false);
+    expect(bannerIsVisible()).toBe(true);
+
+    expect(
+      within(
+        screen.getByTestId("banner-container"),
+      ).getByRole("alert"),
+    ).toBeTruthy();
+
+    expect(mocks.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["accepted", "rejected"] as const)(
+    "dismisses an outdated banner failure after settings successfully saves %s",
+    async (preference) => {
+      await establishFailedBannerChoice();
+
+      const dialog = openSettings();
+
+      expect(bannerIsVisible()).toBe(false);
+
+      await choose(dialog, preference);
+
+      advanceBannerTimer();
+
+      expect(mocks.apply).toHaveBeenCalledTimes(2);
+      expect(mocks.apply).toHaveBeenLastCalledWith(preference);
+      expect(mocks.preference).toBe(preference);
+      expect(isCookieSettingsOpen()).toBe(false);
+
+      expect(bannerIsVisible()).toBe(false);
+
+      expect(
+        within(
+          screen.getByTestId("banner-container"),
+        ).queryByRole("alert"),
+      ).toBeNull();
+    },
+  );
+
+  it("restores the banner after settings closes despite eligibility loss", () => {
     renderControls();
 
     advanceBannerTimer();
@@ -369,13 +458,13 @@ describe("Cookie banner and settings integration", () => {
       { name: "Accept optional cookies" },
     ) as HTMLButtonElement;
 
-    expect(accept.disabled).toBe(true);
+    expect(accept.disabled).toBe(false);
+    expect(bannerIsVisible()).toBe(false);
 
     closeSettings(dialog);
-
     advanceBannerTimer();
 
-    expect(bannerIsVisible()).toBe(false);
+    expect(bannerIsVisible()).toBe(true);
     expect(mocks.apply).not.toHaveBeenCalled();
   });
 

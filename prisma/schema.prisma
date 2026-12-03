@@ -2938,3 +2938,19 @@ model WaitlistInvitation {
   @@index([shopperId])
 }
 
+
+
+// Daily aggregate acquisition counters.
+// No individual visitor, shopper or subscriber identifiers.
+model AcquisitionDailyAggregate {
+  date         DateTime @db.Date
+  source       String   @db.VarChar(64)
+  medium       String   @db.VarChar(64)
+  campaign     String   @db.VarChar(128)
+  content      String   @db.VarChar(128)
+  term         String   @db.VarChar(128)
+  landingPath  String   @db.VarChar(128)
+  requestCount BigInt   @default(0)
+
+  @@id([date, source, medium, campaign, content, term, landingPath])
+}

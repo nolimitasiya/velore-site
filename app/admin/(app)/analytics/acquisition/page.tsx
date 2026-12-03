@@ -1,5 +1,7 @@
 import { cookies, headers } from "next/headers";
 import AnalyticsNav from "@/components/analytics/AnalyticsNav";
+import PrelaunchAcquisitionReport from "@/components/analytics/PrelaunchAcquisitionReport";
+import type { PrelaunchAcquisitionResponse } from "@/lib/analytics/aggregateAcquisitionReportService";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +37,7 @@ type JourneyRow = PerformanceRow & {
 
 type AcquisitionResponse = {
   range: Range;
+  prelaunchAcquisition?: PrelaunchAcquisitionResponse;
 
   period: {
     from: string;
@@ -415,6 +418,11 @@ export default async function AcquisitionPage({
             Acquisition cohort · {rangeLabel}
           </div>
         </section>
+
+        <PrelaunchAcquisitionReport
+          acquisition={data.prelaunchAcquisition}
+          waitlistRegistrations={overview.waitlistReceived}
+        />
 
         {/* Overview */}
         <section className="space-y-4">

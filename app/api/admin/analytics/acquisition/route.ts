@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdminSession } from "@/lib/auth/AdminSession";
+import { loadPrelaunchAcquisitionReport } from "@/lib/analytics/aggregateAcquisitionReportService";
 
 export const dynamic = "force-dynamic";
 
@@ -433,8 +434,15 @@ const [
     const totalBrandApps =
       brandAppSessionIds.size;
 
+    const prelaunchAcquisition =
+      await loadPrelaunchAcquisitionReport(
+        range,
+        req.nextUrl.searchParams
+      );
+
     return NextResponse.json({
       range,
+      prelaunchAcquisition,
 
       period: {
         from: from.toISOString(),

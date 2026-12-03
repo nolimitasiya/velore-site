@@ -198,7 +198,7 @@ function isUnauthedAllowedRoute(pathname: string) {
   );
 }
 
-export function middleware(req: NextRequest) {
+export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const launchMode =
     resolveLaunchPhase({
@@ -345,6 +345,45 @@ if (
     return res;
   }
 }
+
+  /*
+   * Restricted landing-page acquisition.
+   *
+   * Preserve the existing routing decisions above.
+   * Do not invoke collection for redirects, rejected
+   * requests, public storefront traffic or recognised
+   * synthetic load-test traffic.
+   *
+   * No collection metadata is forwarded while the
+   * feature flag is disabled.
+   */
+  if (
+    process.env.AGGREGATE_ACQUISITION_ENABLED === "true" &&
+    launchMode &&
+    req.method === "GET" &&
+    (pathname === "/" || pathname === "/brands/apply") &&
+    !req.nextUrl.searchParams.has("locked") &&
+    !isLoadTestRequest(req)
+  ) {
+    try {
+      const { collectPrelaunchAcquisition } =
+        await import("@/lib/analytics/aggregateAcquisitionServer");
+
+      /*
+       * The collector uses the trusted policy resolver.
+       * Cookie markers are conservatively excluded;
+       * middleware does not authenticate sessions.
+       *
+       * Privacy authorisation currently remains denied.
+       */
+      await collectPrelaunchAcquisition(req);
+    } catch {
+      /*
+       * Optional statistics must never interrupt
+       * access to the website.
+       */
+    }
+  }
 
   return NextResponse.next();
 }

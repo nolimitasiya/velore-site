@@ -285,18 +285,22 @@ describe("CookieSettings", () => {
     });
   });
 
-  it("blocks acceptance when eligibility is denied", () => {
+  it("permits explicit acceptance when eligibility is denied", async () => {
     setClientLaunchAnalyticsEligibility(false);
 
     render(<CookieSettings />);
 
     const dialog = openSettings();
 
-    expect(acceptButton(dialog).disabled).toBe(true);
+    expect(acceptButton(dialog).disabled).toBe(false);
 
     fireEvent.click(acceptButton(dialog));
 
-    expect(mocks.apply).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(mocks.apply).toHaveBeenCalledTimes(1);
+      expect(mocks.apply).toHaveBeenCalledWith("accepted");
+      expect(isCookieSettingsOpen()).toBe(false);
+    });
   });
 
   it("permits withdrawal when eligibility is denied", async () => {
@@ -308,11 +312,7 @@ describe("CookieSettings", () => {
 
     const dialog = openSettings();
 
-    expect(
-      within(dialog).getByText(
-        /Analytics cookies are currently disabled/,
-      ),
-    ).toBeTruthy();
+    expect(acceptButton(dialog).disabled).toBe(false);
 
     expect(rejectButton(dialog).disabled).toBe(false);
 
@@ -327,7 +327,7 @@ describe("CookieSettings", () => {
     });
   });
 
-  it("reacts to eligibility loss while open", () => {
+  it("keeps both consent choices available after eligibility loss", () => {
     render(<CookieSettings />);
 
     const dialog = openSettings();
@@ -338,7 +338,7 @@ describe("CookieSettings", () => {
       setClientLaunchAnalyticsEligibility(false);
     });
 
-    expect(acceptButton(dialog).disabled).toBe(true);
+    expect(acceptButton(dialog).disabled).toBe(false);
     expect(rejectButton(dialog).disabled).toBe(false);
     expect(mocks.apply).not.toHaveBeenCalled();
   });

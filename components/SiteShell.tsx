@@ -14,6 +14,7 @@ import FeedbackWidget from "@/components/feedback/FeedbackWidget";
 import { FeedbackProductProvider } from "@/components/feedback/FeedbackProductContext";
 
 import GoogleAnalytics from "@/components/analytics/GoogleAnalytics";
+import AnalyticsSessionBootstrap from "@/components/analytics/AnalyticsSessionBootstrap";
 
 export default function SiteShell({ children }: { children: React.ReactNode }) {
   return (
@@ -252,6 +253,7 @@ export default function SiteShell({ children }: { children: React.ReactNode }) {
 </footer>
 
       <ShopperPreferencesModal />
+      <AnalyticsSessionBootstrap />
       <GoogleAnalytics />
       <CookieBanner />
       <NewsletterModal />

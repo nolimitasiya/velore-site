@@ -1,11 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import AuthShell from "@/components/AuthShell";
 import { readRegistrationInvitation } from "@/lib/waitlist/registrationInvitationLink";
 
-export default function RegisterClient() {
+export default function RegisterClient({
+  invitationRequired = false,
+}: {
+  invitationRequired?: boolean;
+}) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const query = searchParams.toString();
   // The fragment is available only in the browser. Do not enable registration
@@ -21,6 +26,17 @@ export default function RegisterClient() {
   }, [query]);
   const invitationReady = invitationInput !== null && invitationInput.query === query;
   const invitationToken = invitationInput && invitationReady ? invitationInput.token : null;
+
+  const missingRequiredInvitation =
+    invitationReady &&
+    invitationRequired &&
+    invitationToken === null;
+
+  useEffect(() => {
+    if (missingRequiredInvitation) {
+      router.replace("/?locked=1");
+    }
+  }, [missingRequiredInvitation, router]);
   const [invitationStatus, setInvitationStatus] = useState<
     "none" | "loading" | "valid" | "invalid"
   >("none");
@@ -113,6 +129,7 @@ export default function RegisterClient() {
 
     if (
       !invitationReady ||
+      missingRequiredInvitation ||
       (invitationToken !== null && (invitationStatus !== "valid" || validatedToken !== invitationToken))
     ) {
       setErr(
@@ -258,23 +275,56 @@ setBusy(true);
     return age;
   })();
 
+  const invitationValidated =
+    invitationReady &&
+    invitationToken !== null &&
+    invitationStatus === "valid" &&
+    validatedToken === invitationToken;
+
+  if (!invitationReady || missingRequiredInvitation) {
+    return (
+      <div className="max-w-md mx-auto p-6" role="status">
+        {missingRequiredInvitation
+          ? "Returning to the waitlist..."
+          : "Loading registration..."}
+      </div>
+    );
+  }
+
+  if (invitationToken !== null && invitationStatus === "invalid") {
+    return (
+      <AuthShell
+        title="Invitation unavailable."
+        subtitle={invitationRequired ? "Join our waitlist to hear when Veilora Club opens." : "You can still create your Veilora Club account."}
+        variant="shopper"
+      >
+        <p role="alert" className="mb-4 text-sm text-red-700">
+          This invitation is invalid, expired or unavailable.
+        </p>
+        <a
+          href={invitationRequired ? "/?locked=1" : "/account/register"}
+          className="text-sm underline underline-offset-4"
+        >
+          {invitationRequired ? "Return to waitlist" : "Create an account"}
+        </a>
+      </AuthShell>
+    );
+  }
+
+  if (invitationToken !== null && !invitationValidated) {
+    return (
+      <div className="max-w-md mx-auto p-6" role="status">
+        Validating your invitation...
+      </div>
+    );
+  }
+
   return (
     <AuthShell
       title="Create your account."
       subtitle="Join Veilora Club to save favourites and track your style."
       variant="shopper"
     >
-      {invitationStatus === "loading" && (
-        <p className="mb-4 text-sm text-[#6b5c4e]">
-          Validating your invitation...
-        </p>
-      )}
-
-      {invitationStatus === "invalid" && (
-        <p className="mb-4 text-sm text-red-700">
-          This invitation is invalid, expired or unavailable.
-        </p>
-      )}
 
       <form onSubmit={onRegister} className="space-y-5">
         <div className="grid grid-cols-2 gap-3">

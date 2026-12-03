@@ -8,11 +8,6 @@ import {
 } from "react";
 
 import {
-  ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
-  hasClientLaunchAnalyticsEligibility,
-} from "@/lib/analytics/clientLaunchEligibility";
-
-import {
   applyAnalyticsConsentPreference,
   readAnalyticsConsentPreference,
   type AnalyticsConsentPreference,
@@ -20,6 +15,7 @@ import {
 
 import {
   COOKIE_SETTINGS_CHANGED_EVENT,
+  COOKIE_SETTINGS_SAVED_EVENT,
   isCookieSettingsOpen,
 } from "@/components/CookieSettings";
 
@@ -33,33 +29,7 @@ const PREFS_HANDLED_KEY =
 const NEWSLETTER_HANDLED_KEY =
   "vc_newsletter_modal_handled";
 
-function subscribeToLaunchEligibility(
-  onStoreChange: () => void,
-): () => void {
-  window.addEventListener(
-    ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
-    onStoreChange,
-  );
-
-  return () => {
-    window.removeEventListener(
-      ANALYTICS_LAUNCH_ELIGIBILITY_CHANGED_EVENT,
-      onStoreChange,
-    );
-  };
-}
-
-function getServerLaunchEligibility(): boolean {
-  return false;
-}
-
 export default function CookieBanner() {
-  const launchEligible = useSyncExternalStore(
-    subscribeToLaunchEligibility,
-    hasClientLaunchAnalyticsEligibility,
-    getServerLaunchEligibility,
-  );
-
   const settingsOpen = useSyncExternalStore(
     (listener) => {
       window.addEventListener(
@@ -117,10 +87,44 @@ export default function CookieBanner() {
   const mountedRef = useRef(false);
 
   useEffect(() => {
-    if (!launchEligible || settingsOpen || savedPreference !== null) {
+    if (settingsOpen) {
+      setVisible(false);
+      return;
+    }
+
+    // A persisted safety cookie is not proof that the
+    // complete local preference operation succeeded.
+    if (
+      savedPreference !== null &&
+      !pending &&
+      !pendingRef.current &&
+      error === null
+    ) {
       setVisible(false);
     }
-  }, [launchEligible, settingsOpen, savedPreference]);
+  }, [settingsOpen, savedPreference, pending, error]);
+
+  useEffect(() => {
+    function onSettingsSaved(): void {
+      // Do not supersede an in-flight banner operation.
+      if (pendingRef.current) return;
+
+      setError(null);
+      setVisible(false);
+    }
+
+    window.addEventListener(
+      COOKIE_SETTINGS_SAVED_EVENT,
+      onSettingsSaved,
+    );
+
+    return () => {
+      window.removeEventListener(
+        COOKIE_SETTINGS_SAVED_EVENT,
+        onSettingsSaved,
+      );
+    };
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -182,13 +186,18 @@ export default function CookieBanner() {
   }, []);
 
   useEffect(() => {
-    if (
-      !launchEligible ||
-      settingsOpen ||
-      savedPreference !== null ||
-      !prefsHandled ||
-      !newsletterHandled
-    ) {
+    if (settingsOpen || !prefsHandled || !newsletterHandled) {
+      return;
+    }
+
+    // Preserve a failed local choice until it is retried,
+    // even if the fail-closed manager persisted rejection.
+    if (error !== null && !pending) {
+      setVisible(true);
+      return;
+    }
+
+    if (savedPreference !== null || pending) {
       return;
     }
 
@@ -207,7 +216,6 @@ export default function CookieBanner() {
       () => {
         if (
           !isCookieSettingsOpen() &&
-          hasClientLaunchAnalyticsEligibility() &&
           readAnalyticsConsentPreference() ===
           null
         ) {
@@ -223,22 +231,15 @@ export default function CookieBanner() {
   }, [
     prefsHandled,
     newsletterHandled,
-    launchEligible,
     settingsOpen,
     savedPreference,
+    pending,
+    error,
   ]);
 
   async function choose(
     preference: AnalyticsConsentPreference,
   ): Promise<void> {
-    if (
-      preference === "accepted" &&
-      !hasClientLaunchAnalyticsEligibility()
-    ) {
-      setVisible(false);
-      return;
-    }
-
     if (pendingRef.current || isCookieSettingsOpen()) {
       return;
     }
@@ -281,7 +282,7 @@ export default function CookieBanner() {
     }
   }
 
-  if (!launchEligible || !visible) {
+  if (!visible) {
     return null;
   }
 
@@ -294,7 +295,7 @@ export default function CookieBanner() {
 
   return (
     <section
-      aria-label="Cookie preferences"
+      data-vc-cookie-banner="" aria-label="Cookie preferences"
       aria-busy={pending}
       className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[60] sm:w-[min(94%,420px)]"
     >
