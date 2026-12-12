@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { convert, safeCurrency } from "@/lib/currency/utils";
+import { formatMoney } from "@/lib/formatMoney";
 
 type Rates = Record<string, number>;
 
@@ -10,15 +12,6 @@ function readCookie(name: string): string {
   return m ? decodeURIComponent(m[1]) : "";
 }
 
-function convert(amount: number, from: string, to: string, rates: Rates): number | null {
-  const f = from.toUpperCase();
-  const t = to.toUpperCase();
-  if (f === t) return amount;
-  const rFrom = rates[f];
-  const rTo = rates[t];
-  if (!rFrom || !rTo) return amount; // fallback: return unconverted
-  return (amount / rFrom) * rTo;
-}
 
 export function formatPrice(amount: number, currency: string): string {
   return new Intl.NumberFormat("en-GB", {
@@ -58,20 +51,42 @@ export function useShopperCurrency() {
   }, []);
 
   // Convert a price string from its original currency to the shopper's currency
-  function convertPrice(amount: string | null, fromCurrency: string): string | null {
-    if (!amount) return null;
-    const num = parseFloat(amount);
-    if (isNaN(num)) return null;
-    if (!rates) return formatPrice(num, fromCurrency); // rates not loaded yet
-    const converted = convert(num, fromCurrency, currency, rates);
-    if (converted === null) return formatPrice(num, fromCurrency);
-    return formatPrice(converted, currency);
+  function convertPrice(
+    amount: string | null,
+    fromCurrency: string
+  ): string | null {
+    if (amount == null || amount.trim() === "") return null;
+
+    const num = Number(amount);
+    if (!Number.isFinite(num)) return null;
+
+    const from = safeCurrency(fromCurrency);
+    const to = safeCurrency(currency);
+
+    if (!from) return "Price unavailable";
+
+    const converted = convertAmount(num, from);
+
+    if (converted === null || !to) {
+      return formatMoney(num, from);
+    }
+
+    return formatMoney(converted, to);
   }
 
-  // Convert a raw number from a given currency to shopper currency
-  function convertAmount(amount: number, fromCurrency: string): number {
-    if (!rates) return amount;
-    return convert(amount, fromCurrency, currency, rates) ?? amount;
+  // Null means no accurate conversion is currently possible.
+  function convertAmount(
+    amount: number,
+    fromCurrency: string
+  ): number | null {
+    const from = safeCurrency(fromCurrency);
+    const to = safeCurrency(currency);
+
+    if (!from || !to || !Number.isFinite(amount)) return null;
+    if (from === to) return amount;
+    if (!rates) return null;
+
+    return convert(amount, from, to, rates);
   }
 
   return { currency, rates, convertPrice, convertAmount, formatPrice: (n: number) => formatPrice(n, currency) };

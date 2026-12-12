@@ -73,6 +73,7 @@ export function SloganAndContinents({
             src={c.imageUrl}
             alt={c.name}
             fill
+            sizes="(min-width: 1024px) 300px, (min-width: 640px) 260px, 220px"
             className="object-cover transition-transform duration-500 group-hover:scale-[1.03]"
           />
 

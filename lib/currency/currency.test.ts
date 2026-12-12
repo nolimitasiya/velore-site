@@ -6,7 +6,11 @@ import {
   normalizeCurrencyCode,
 } from "./codes";
 
-import { convert, safeCurrency } from "./utils";
+import {
+  convert,
+  safeCurrency,
+  sumConvertedAmounts,
+} from "./utils";
 
 import { formatMoney } from "../formatMoney";
 
@@ -138,5 +142,88 @@ describe("Currency formatting", () => {
     expect(formatMoney(undefined, "GBP")).toBe("-");
     expect(formatMoney("", "GBP")).toBe("-");
     expect(formatMoney("invalid", "GBP")).toBe("-");
+  });
+});
+
+describe("Currency fallback and totals", () => {
+  const rates = {
+    EUR: 1,
+    GBP: 0.83505,
+    USD: 1.082,
+    CHF: 0.9297,
+  };
+
+  it("preserves the accepted USD to GBP calculation", () => {
+    expect(convert(150, "USD", "GBP", rates))
+      .toBeCloseTo(115.76, 2);
+  });
+
+  it("preserves the accepted USD to CHF calculation", () => {
+    expect(convert(150, "USD", "CHF", rates))
+      .toBeCloseTo(128.89, 2);
+  });
+
+  it("rejects missing source rates", () => {
+    expect(convert(350, "AED", "GBP", rates)).toBeNull();
+  });
+
+  it("rejects missing target rates", () => {
+    expect(convert(100, "GBP", "SAR", rates)).toBeNull();
+  });
+
+  it("allows identical currencies without exchange rates", () => {
+    expect(convert(350, "AED", "AED", {})).toBe(350);
+  });
+
+  it("rejects non-finite amounts", () => {
+    expect(convert(Infinity, "USD", "GBP", rates))
+      .toBeNull();
+  });
+
+  it("rejects negative exchange rates", () => {
+    expect(convert(100, "USD", "GBP", {
+      USD: 1,
+      GBP: -1,
+    })).toBeNull();
+  });
+
+  it("rejects infinite exchange rates", () => {
+    expect(convert(100, "USD", "GBP", {
+      USD: 1,
+      GBP: Infinity,
+    })).toBeNull();
+  });
+
+  it("rejects NaN exchange rates", () => {
+    expect(convert(100, "USD", "GBP", {
+      USD: NaN,
+      GBP: 1,
+    })).toBeNull();
+  });
+
+  it("calculates a fully converted wishlist total", () => {
+    expect(sumConvertedAmounts([100, 25, 50])).toBe(175);
+  });
+
+  it("does not present incomplete totals", () => {
+    expect(sumConvertedAmounts([100, null, 50]))
+      .toBeNull();
+  });
+
+  it("does not add an unconverted AED amount to GBP", () => {
+    expect(sumConvertedAmounts([
+      convert(150, "USD", "GBP", rates),
+      convert(350, "AED", "GBP", rates),
+      25,
+    ])).toBeNull();
+  });
+
+  it("supports zero-value totals", () => {
+    expect(sumConvertedAmounts([0, 0])).toBe(0);
+  });
+
+  it("rejects invalid totals", () => {
+    expect(sumConvertedAmounts([100, Infinity]))
+      .toBeNull();
   });
 });

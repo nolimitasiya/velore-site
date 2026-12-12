@@ -475,6 +475,7 @@ const shippingToLabels = getShippingToLabel(
       currency={product.currency}
       badges={product.badges}
       size="lg"
+      showConversionNotice
     />
   ) : (
     <span className="text-xl text-black/40">

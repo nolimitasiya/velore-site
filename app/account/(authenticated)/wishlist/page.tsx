@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import WishlistButton from "@/components/WishlistButton";
 import { useShopperCurrency } from "@/hooks/useShopperCurrency";
+import { sumConvertedAmounts } from "@/lib/currency/utils";
 
 type WishlistProduct = {
   productId: string;
@@ -86,11 +87,21 @@ export default function WishlistPage() {
 }
 
   const brandGroups = groupByBrand(wishlist);
-  const grandTotal = wishlist.reduce((sum, item) => {
-    const num = parseFloat(item.price ?? "0");
-    if (isNaN(num)) return sum;
-    return sum + convertAmount(num, item.currency);
-  }, 0);
+  function totalFor(items: WishlistProduct[]): number | null {
+    return sumConvertedAmounts(
+      items.map((item) => {
+        if (item.price == null || item.price.trim() === "") {
+          return null;
+        }
+
+        const amount = Number(item.price);
+
+        return convertAmount(amount, item.currency);
+      })
+    );
+  }
+
+  const grandTotal = totalFor(wishlist);
 
 
       return (
@@ -140,16 +151,7 @@ export default function WishlistPage() {
     ) : (
       <div className="space-y-6">
         {brandGroups.map((group) => {
-          const brandTotal =
-            group.itemTotals.reduce(
-              (sum, item) =>
-                sum +
-                convertAmount(
-                  item.amount,
-                  item.currency
-                ),
-              0
-            );
+          const brandTotal = totalFor(group.items);
 
           return (
             <div
@@ -183,9 +185,15 @@ export default function WishlistPage() {
                       : "pieces"}
                   </p>
 
-                  {brandTotal > 0 && (
+                  {brandTotal !== null && brandTotal > 0 && (
                     <p className="text-sm font-medium text-[#1a0a0e]">
                       {formatPrice(brandTotal)}
+                    </p>
+                  )}
+
+                  {brandTotal === null && (
+                    <p className="text-xs text-[#6b5c4e]">
+                      Subtotal unavailable in selected currency
                     </p>
                   )}
                 </div>
@@ -304,7 +312,7 @@ export default function WishlistPage() {
           );
         })}
 
-        {grandTotal > 0 && (
+        {grandTotal !== null && grandTotal > 0 && (
          <div className="rounded-2xl border border-[#e8ddd4] bg-white px-6 py-4 flex items-center justify-between">
            <p className="text-sm text-black">
   Total wishlist value{" "}
@@ -316,6 +324,17 @@ export default function WishlistPage() {
 
             <p className="font-heading text-xl text-[#1a0a0e]">
               {formatPrice(grandTotal)}
+            </p>
+          </div>
+        )}
+
+        {grandTotal === null && (
+          <div className="rounded-2xl border border-[#e8ddd4] bg-white px-6 py-4">
+            <p className="text-sm text-black">
+              Total unavailable in selected currency
+            </p>
+            <p className="mt-1 text-xs text-[#6b5c4e]">
+              Individual product prices remain available.
             </p>
           </div>
         )}

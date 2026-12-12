@@ -23,10 +23,12 @@ export default function MoneyLabel({
   amount,
   currency,
   className,
+  conversionNoticeOnly = false,
 }: {
   amount: string | number | null | undefined;
   currency: string | null | undefined;
   className?: string;
+  conversionNoticeOnly?: boolean;
 }) {
   const [rates, setRates] = useState<Rates | null>(null);
   const [chosen, setChosen] = useState("GBP");
@@ -132,6 +134,34 @@ export default function MoneyLabel({
 
   return formatMoney(converted, to);
 }, [amount, currency, chosen, rates]);
+
+  if (conversionNoticeOnly) {
+    const from = safeCurrency(currency ?? "");
+    const to = safeCurrency(chosen);
+
+    const base =
+      amount == null || amount === ""
+        ? null
+        : Number(amount);
+
+    const converted =
+      base !== null &&
+      Number.isFinite(base) &&
+      from &&
+      to &&
+      from !== to &&
+      rates
+        ? convert(base, from, to, rates)
+        : null;
+
+    if (converted === null) return null;
+
+    return (
+      <span className="mt-2 block text-xs leading-relaxed text-black/60">
+        Converted prices are indicative. Final prices may vary on the brand&apos;s website.
+      </span>
+    );
+  }
 
   return <span className={className}>{display}</span>;
 }

@@ -7,6 +7,7 @@ type ProductPriceProps = {
   badges?: readonly string[];
 
   size?: "sm" | "md" | "lg";
+  showConversionNotice?: boolean;
 };
 
 export default function ProductPrice({
@@ -15,6 +16,7 @@ export default function ProductPrice({
   currency,
   badges = [],
   size = "md",
+  showConversionNotice = false,
 }: ProductPriceProps) {
   if (price == null || price === "") {
     return null;
@@ -48,8 +50,17 @@ export default function ProductPrice({
     },
   }[size];
 
+  const conversionNotice = showConversionNotice ? (
+    <MoneyLabel
+      amount={price}
+      currency={currency}
+      conversionNoticeOnly
+    />
+  ) : null;
+
   if (hasValidSalePrice) {
     return (
+      <>
       <span className="inline-flex items-baseline gap-2">
         <span
           className={`${sizeClasses.original} text-black/40 line-through`}
@@ -69,15 +80,20 @@ export default function ProductPrice({
           />
         </span>
       </span>
+      {conversionNotice}
+      </>
     );
   }
 
   return (
+    <>
     <span className={sizeClasses.current}>
       <MoneyLabel
         amount={price}
         currency={currency}
       />
     </span>
+    {conversionNotice}
+    </>
   );
 }

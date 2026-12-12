@@ -4,7 +4,7 @@ import type { StorefrontHeroData } from "@/components/Hero";
 const DEFAULT_HERO = {
   title: "Discover modest fashion from around the world",
   subtitle: "Curated pieces for work, occasion, everyday and beyond.",
-  desktopImageUrl: "/images/hero.jpg",
+  desktopImageUrl: "/home/hero.jpg",
   mobileImageUrl: null,
   ctaLabel: "Shop now",
   ctaHref: "/new-in",
@@ -33,7 +33,10 @@ export async function getStorefrontHero(): Promise<StorefrontHeroData> {
     id: hero.id,
     title: hero.title,
     subtitle: hero.subtitle,
-    desktopImageUrl: hero.desktopImageUrl,
+    desktopImageUrl:
+      hero.desktopImageUrl === "/images/hero.jpg"
+        ? DEFAULT_HERO.desktopImageUrl
+        : hero.desktopImageUrl,
     mobileImageUrl: hero.mobileImageUrl,
     ctaLabel: hero.ctaLabel,
     ctaHref: hero.ctaHref,

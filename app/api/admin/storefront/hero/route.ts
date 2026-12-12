@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 const DEFAULT_HERO = {
   title: "Discover modest fashion from around the world",
   subtitle: "Curated pieces for work, occasion, everyday and beyond.",
-  desktopImageUrl: "/images/hero.jpg", // replace with your real default image if needed
+  desktopImageUrl: "/home/hero.jpg", // replace with your real default image if needed
   mobileImageUrl: null,
   ctaLabel: "Shop now",
   ctaHref: "/new-in",
@@ -48,7 +48,13 @@ async function ensureHero() {
     });
   }
 
-  return hero;
+  return {
+    ...hero,
+    desktopImageUrl:
+      hero.desktopImageUrl === "/images/hero.jpg"
+        ? DEFAULT_HERO.desktopImageUrl
+        : hero.desktopImageUrl,
+  };
 }
 
 export async function GET() {

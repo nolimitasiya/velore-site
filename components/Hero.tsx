@@ -74,6 +74,7 @@ export function Hero({
               src={hero.mobileImageUrl || hero.desktopImageUrl}
               alt={hero.title || "Dalra hero"}
               fill
+              sizes="100vw"
               priority={priority}
               className="object-cover"
               style={{ objectPosition: imagePosition }}
@@ -85,6 +86,7 @@ export function Hero({
               src={hero.desktopImageUrl}
               alt={hero.title || "Dalra hero"}
               fill
+              sizes="100vw"
               priority={priority}
               className="object-cover"
               style={{ objectPosition: imagePosition }}
