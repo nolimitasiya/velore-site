@@ -36,7 +36,17 @@ type JourneyRow = PerformanceRow & {
   content: string;
 };
 
+type LifecycleMetric = {
+  numerator: number;
+  denominator: number;
+  rate: number;
+};
+
 type AcquisitionResponse = {
+  lifecycleConversions?: {
+    waitlistToShopper: LifecycleMetric;
+    brandApplicationToLive: LifecycleMetric;
+  } | null;
   range: Range;
   prelaunchAcquisition?: PrelaunchAcquisitionResponse;
 
@@ -289,6 +299,12 @@ async function AcquisitionPage({
 
   const overview = data.overview;
 
+  const waitlistLifecycle =
+    data.lifecycleConversions?.waitlistToShopper;
+
+  const brandLifecycle =
+    data.lifecycleConversions?.brandApplicationToLive;
+
   function rangeHref(nextRange: Range) {
     if (nextRange === "30d") {
       return "/admin/analytics/acquisition";
@@ -430,7 +446,7 @@ async function AcquisitionPage({
           <SectionIntro
             eyebrow="Overview"
             title="Acquisition performance"
-            description="Conversions are linked back to the exact originating Veilora analytics session."
+            description="Lifecycle conversion rates use registrations and applications received in the selected period, measured against current verified shopper and live brand status. Historical session attribution is reported separately below."
           />
 
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
@@ -457,20 +473,32 @@ async function AcquisitionPage({
 
             <StatCard
               eyebrow="Conversion"
-              title="Waitlist CVR"
-              value={`${overview.waitlistConversionRate.toFixed(
-                1
-              )}%`}
-              description={`${overview.attributedWaitlist} attributed ÷ ${overview.sessions} sessions`}
+              title="Waitlist-to-Shopper CVR"
+              value={
+                waitlistLifecycle
+                  ? `${waitlistLifecycle.rate.toFixed(1)}%`
+                  : "N/A"
+              }
+              description={
+                waitlistLifecycle
+                  ? `${waitlistLifecycle.numerator.toLocaleString("en-GB")} verified shoppers / ${waitlistLifecycle.denominator.toLocaleString("en-GB")} waitlist registrations`
+                  : "Conversion data unavailable"
+              }
             />
 
             <StatCard
               eyebrow="Conversion"
-              title="Brand App CVR"
-              value={`${overview.brandAppConversionRate.toFixed(
-                1
-              )}%`}
-              description={`${overview.attributedBrandApps} attributed ÷ ${overview.sessions} sessions`}
+              title="Brand Application-to-Live CVR"
+              value={
+                brandLifecycle
+                  ? `${brandLifecycle.rate.toFixed(1)}%`
+                  : "N/A"
+              }
+              description={
+                brandLifecycle
+                  ? `${brandLifecycle.numerator.toLocaleString("en-GB")} distinct live brands / ${brandLifecycle.denominator.toLocaleString("en-GB")} applications`
+                  : "Conversion data unavailable"
+              }
             />
           </div>
         </section>
@@ -502,10 +530,10 @@ async function AcquisitionPage({
                     Brand Apps
                   </th>
                   <th className="px-5 py-4 text-right">
-                    Waitlist CVR
+                    Session-to-Waitlist CVR
                   </th>
                   <th className="px-5 py-4 text-right">
-                    Brand App CVR
+                    Session-to-Application CVR
                   </th>
                 </tr>
               </thead>
@@ -585,10 +613,10 @@ async function AcquisitionPage({
                     Brand Apps
                   </th>
                   <th className="px-5 py-4 text-right">
-                    Waitlist CVR
+                    Session-to-Waitlist CVR
                   </th>
                   <th className="px-5 py-4 text-right">
-                    Brand App CVR
+                    Session-to-Application CVR
                   </th>
                 </tr>
               </thead>
@@ -674,10 +702,10 @@ async function AcquisitionPage({
                     Brand Apps
                   </th>
                   <th className="px-5 py-4 text-right">
-                    Waitlist CVR
+                    Session-to-Waitlist CVR
                   </th>
                   <th className="px-5 py-4 text-right">
-                    Brand App CVR
+                    Session-to-Application CVR
                   </th>
                 </tr>
               </thead>

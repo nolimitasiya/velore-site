@@ -603,11 +603,11 @@ const primaryAgeGroup =
       value: acquisition.brandAppsReceived ?? 0,
     },
     {
-      label: "Waitlist CVR",
+      label: "Waitlist-to-Shopper CVR",
       value:
-        acquisition.waitlistConversionRate != null
-          ? `${acquisition.waitlistConversionRate.toFixed(1)}%`
-          : "0.0%",
+        acquisitionData?.lifecycleConversions?.waitlistToShopper != null
+          ? `${acquisitionData.lifecycleConversions.waitlistToShopper.rate.toFixed(1)}%`
+          : "N/A",
     },
   ]}
 />

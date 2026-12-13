@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { loadLifecycleConversions } from "@/lib/analytics/lifecycleConversion";
 import { requireAdminSession } from "@/lib/auth/AdminSession";
 import { loadPrelaunchAcquisitionReport } from "@/lib/analytics/aggregateAcquisitionReportService";
 
@@ -440,7 +441,19 @@ const [
         req.nextUrl.searchParams
       );
 
+    // Existing date boundaries are reused exactly.
+    // Invalid reversed custom ranges must not reach the
+    // lifecycle query service.
+    const lifecycleConversions =
+      from.getTime() < to.getTime()
+        ? await loadLifecycleConversions({
+            from,
+            toExclusive: to,
+          })
+        : null;
+
     return NextResponse.json({
+      lifecycleConversions,
       range,
       prelaunchAcquisition,
 
