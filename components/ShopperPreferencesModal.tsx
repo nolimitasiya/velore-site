@@ -11,6 +11,7 @@ import {
 } from "@/data/locations";
 import {
   BRAND_CURRENCY_OPTIONS,
+  isAllowedBrandCurrency,
   normalizeCurrencyCode,
 } from "@/lib/currency/codes";
 import {
@@ -175,7 +176,21 @@ export default function ShopperPreferencesModal() {
               <select
                 id="shopper-country-select"
                 value={country}
-                onChange={(e) => setCountry(normalizeCountryCode(e.target.value))}
+                onChange={(e) => {
+                  const nextCountry = normalizeCountryCode(e.target.value);
+
+                  if (nextCountry === country) return;
+
+                  setCountry(nextCountry);
+
+                  const suggestedCurrency = normalizeCurrencyCode(
+                    getLocationByCountry(nextCountry)?.currency ?? ""
+                  );
+
+                  if (isAllowedBrandCurrency(suggestedCurrency)) {
+                    setCurrency(suggestedCurrency);
+                  }
+                }}
                 className="w-full bg-white text-sm text-black outline-none"
               >
                 {countries.map((loc) => (

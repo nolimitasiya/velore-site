@@ -10,6 +10,7 @@ import {
 } from "@/data/locations";
 import {
   BRAND_CURRENCY_OPTIONS,
+  isAllowedBrandCurrency,
   normalizeCurrencyCode,
 } from "@/lib/currency/codes";
 import { saveShopperPreferences, readInitialShopperPreferences } from "@/lib/shopperPreferencesClient";
@@ -43,6 +44,8 @@ export default function LocationSwitcher() {
   const [open, setOpen] = useState(false);
   const [country, setCountry] = useState(DEFAULT_LOCATION.code);
   const [currency, setCurrency] = useState(DEFAULT_LOCATION.currency);
+  const [savedCountry, setSavedCountry] = useState(DEFAULT_LOCATION.code);
+  const [savedCurrency, setSavedCurrency] = useState(DEFAULT_LOCATION.currency);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -53,18 +56,30 @@ export default function LocationSwitcher() {
 
   const currencies = useMemo(() => BRAND_CURRENCY_OPTIONS, []);
   const currentLocation = getLocationByCountry(country) ?? DEFAULT_LOCATION;
+  const savedLocation = getLocationByCountry(savedCountry) ?? DEFAULT_LOCATION;
 
   useEffect(() => {
     const initial = readInitialShopperPreferences();
     setCountry(initial.country);
     setCurrency(initial.currency);
+    setSavedCountry(initial.country);
+    setSavedCurrency(initial.currency);
   }, []);
 
   useEffect(() => {
     const onPrefsChanged = (event: Event) => {
       const custom = event as CustomEvent<{ country?: string; currency?: string }>;
-      if (custom.detail?.country) setCountry(normalizeCountryCode(custom.detail.country));
-      if (custom.detail?.currency) setCurrency(normalizeCurrencyCode(custom.detail.currency));
+      if (custom.detail?.country) {
+        const nextCountry = normalizeCountryCode(custom.detail.country);
+        setCountry(nextCountry);
+        setSavedCountry(nextCountry);
+      }
+
+      if (custom.detail?.currency) {
+        const nextCurrency = normalizeCurrencyCode(custom.detail.currency);
+        setCurrency(nextCurrency);
+        setSavedCurrency(nextCurrency);
+      }
     };
 
     window.addEventListener("vc_preferences_changed", onPrefsChanged as EventListener);
@@ -76,12 +91,34 @@ export default function LocationSwitcher() {
     if (!open) return;
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") closeWithoutSaving();
     };
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, saving, savedCountry, savedCurrency]);
+
+  function openPreferences() {
+    if (saving) return;
+
+    const initial = readInitialShopperPreferences();
+
+    setCountry(initial.country);
+    setCurrency(initial.currency);
+    setSavedCountry(initial.country);
+    setSavedCurrency(initial.currency);
+    setError("");
+    setOpen(true);
+  }
+
+  function closeWithoutSaving() {
+    if (saving) return;
+
+    setCountry(savedCountry);
+    setCurrency(savedCurrency);
+    setError("");
+    setOpen(false);
+  }
 
   async function save() {
     setSaving(true);
@@ -89,6 +126,8 @@ export default function LocationSwitcher() {
 
     try {
       await saveShopperPreferences({ country, currency });
+      setSavedCountry(country);
+      setSavedCurrency(currency);
       setOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -101,7 +140,7 @@ export default function LocationSwitcher() {
   <>
     <button
       type="button"
-      onClick={() => setOpen(true)}
+      onClick={openPreferences}
       aria-label="Change location and currency"
       className="
         inline-flex items-center gap-3 rounded-full
@@ -112,13 +151,13 @@ export default function LocationSwitcher() {
       "
     >
       <Flag
-        code={currentLocation.code}
-        name={currentLocation.name}
+        code={savedLocation.code}
+        name={savedLocation.name}
         size={22}
       />
 
       <span className="hidden text-[13px] tracking-[0.08em] lg:inline">
-        {currency}
+        {savedCurrency}
       </span>
 
       <span className="text-xs text-black/35">▾</span>
@@ -127,7 +166,7 @@ export default function LocationSwitcher() {
     {open && (
       <div
         className="fixed inset-0 z-[70] bg-black/35 backdrop-blur-[2px]"
-        onClick={() => setOpen(false)}
+        onClick={closeWithoutSaving}
       />
     )}
 
@@ -166,7 +205,7 @@ export default function LocationSwitcher() {
             text-black/45 transition
             hover:bg-black/[0.04] hover:text-black
           "
-          onClick={() => setOpen(false)}
+          onClick={closeWithoutSaving}
           aria-label="Close"
         >
           <svg
@@ -211,10 +250,23 @@ export default function LocationSwitcher() {
 
             <select
               id="header-country-select"
+              disabled={saving}
               value={country}
-              onChange={(e) =>
-                setCountry(normalizeCountryCode(e.target.value))
-              }
+              onChange={(e) => {
+                const nextCountry = normalizeCountryCode(e.target.value);
+
+                if (nextCountry === country) return;
+
+                setCountry(nextCountry);
+
+                const suggestedCurrency = normalizeCurrencyCode(
+                  getLocationByCountry(nextCountry)?.currency ?? ""
+                );
+
+                if (isAllowedBrandCurrency(suggestedCurrency)) {
+                  setCurrency(suggestedCurrency);
+                }
+              }}
               className="
                 w-full cursor-pointer bg-transparent
                 font-body text-sm text-black outline-none
@@ -250,6 +302,7 @@ export default function LocationSwitcher() {
           >
             <select
               id="header-currency-select"
+              disabled={saving}
               value={currency}
               onChange={(e) =>
                 setCurrency(normalizeCurrencyCode(e.target.value))
@@ -277,7 +330,7 @@ export default function LocationSwitcher() {
         <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:items-center sm:justify-end">
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={closeWithoutSaving}
             className="
               rounded-full border border-black/15 px-5 py-2.5
               font-body text-sm text-black/65
