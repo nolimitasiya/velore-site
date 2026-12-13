@@ -18,7 +18,9 @@ export type AnalyticsSection =
   | "brands"
   | "placements"
   | "journeys"
-  | "acquisition";
+  | "acquisition"
+  | "products"
+  | "commercial";
 
 export type SharedAnalyticsParams =
   AnalyticsSearchParams & {
@@ -37,11 +39,24 @@ export const ANALYTICS_SECTION_PATHS:
     placements: "/admin/analytics/placements",
     journeys: "/admin/analytics/journeys",
     acquisition: "/admin/analytics/acquisition",
+    products: "/admin/analytics/products",
+    commercial: "/admin/analytics/commercial",
   });
 
 const DEMO_ENABLED_SECTIONS:
   ReadonlySet<AnalyticsSection> =
-  new Set(["overview", "index"]);
+  new Set<AnalyticsSection>([
+    "overview",
+    "index",
+    "insights",
+    "audience",
+    "brands",
+    "products",
+    "placements",
+    "journeys",
+    "acquisition",
+    "commercial",
+  ]);
 
 export function isDemoSectionEnabled(
   section: AnalyticsSection,
@@ -155,6 +170,14 @@ export function sharedAnalyticsHref({
     return null;
   }
 
+  // Products and Commercial have no dedicated Live dashboard.
+  if (
+    mode === "live" &&
+    (section === "products" || section === "commercial")
+  ) {
+    return null;
+  }
+
   if (section === "overview") {
     return analyticsHref(
       mode,
@@ -173,7 +196,7 @@ export function sharedAnalyticsHref({
     query.set("dashboard", "platform");
   }
 
-  if (section === "index") {
+  if (section === "index" || mode === "demo") {
     const range = params.range ?? "30d";
 
     if (

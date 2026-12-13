@@ -249,10 +249,17 @@ describe("Shared analytics navigation", () => {
     ).toThrow();
   });
 
-  it("enables only the integrated Demo sections", () => {
+  it("enables all integrated Demo sections", () => {
     expect(isDemoSectionEnabled("overview")).toBe(true);
     expect(isDemoSectionEnabled("index")).toBe(true);
-    expect(isDemoSectionEnabled("brands")).toBe(false);
+    expect(isDemoSectionEnabled("brands")).toBe(true);
+    expect(isDemoSectionEnabled("insights")).toBe(true);
+    expect(isDemoSectionEnabled("audience")).toBe(true);
+    expect(isDemoSectionEnabled("placements")).toBe(true);
+    expect(isDemoSectionEnabled("journeys")).toBe(true);
+    expect(isDemoSectionEnabled("acquisition")).toBe(true);
+    expect(isDemoSectionEnabled("products")).toBe(true);
+    expect(isDemoSectionEnabled("commercial")).toBe(true);
   });
 
   it.each([
@@ -270,7 +277,9 @@ describe("Shared analytics navigation", () => {
           section,
           mode: "demo",
         }),
-      ).toBeNull();
+      ).toBe(
+        `/admin/analytics/${section}?mode=demo&dashboard=platform&range=30d`,
+      );
     },
   );
 

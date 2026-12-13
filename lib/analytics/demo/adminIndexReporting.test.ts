@@ -1062,6 +1062,242 @@ import {
 } from "./adminIndexReporting";
 
 describe("consolidated synthetic analytics reporting", () => {
+
+  describe("Batch 04 reporting integration", () => {
+    async function loadAdminDemoSectionReport(
+      ...args: Parameters<
+        typeof import("./adminIndexReporting").loadAdminDemoSectionReport
+      >
+    ) {
+      const reporting = await import("./adminIndexReporting");
+
+      return reporting.loadAdminDemoSectionReport(...args);
+    }
+
+    const period = {
+      from: "2026-03-01",
+      to: "2026-03-07",
+    };
+
+    const sections = [
+      "insights",
+      "audience",
+      "brands",
+      "products",
+      "placements",
+      "journeys",
+      "acquisition",
+      "commercial",
+    ] as const;
+
+    it.each(sections)(
+      "reconciles daily activity with %s totals",
+      async (section) => {
+        const report = await loadAdminDemoSectionReport(
+          period,
+          section,
+        );
+
+        const daily = report.breakdowns.filter(
+          (group) => group.dimension === "date",
+        );
+
+        expect(daily).toHaveLength(1);
+
+        const rows = daily[0].rows;
+
+        const keys = [
+          "sessions",
+          "impressions",
+          "productViews",
+          "wishlistAdds",
+          "shopClicks",
+        ] as const;
+
+        for (const key of keys) {
+          expect(
+            rows.reduce(
+              (sum, row) => sum + row.metrics[key],
+              0,
+            ),
+          ).toBe(report.metrics[key]);
+        }
+
+        expect(
+          new Set(rows.map((row) => row.key)).size,
+        ).toBe(rows.length);
+      },
+    );
+
+    const placementSections = [
+      "placements",
+      "journeys",
+    ] as const;
+
+    const filterCases = [
+      {},
+      { country: "GB" },
+      { source: "HOME" },
+      { country: "GB", source: "HOME" },
+    ];
+
+    for (const section of placementSections) {
+      it.each(filterCases)(
+        `reconciles ${section} context for filters %j`,
+        async (filters) => {
+          const report =
+            await loadAdminDemoSectionReport(
+              {
+                ...period,
+                ...filters,
+              },
+              section,
+            );
+
+          expect(report.detailedPlacements).toHaveLength(4);
+
+          for (const group of report.detailedPlacements) {
+            const sum = (
+              key:
+                | "impressions"
+                | "views"
+                | "saves"
+                | "outboundClicks"
+                | "directClicks"
+                | "detailClicks"
+                | "unknownOriginClicks",
+            ) =>
+              group.rows.reduce(
+                (total, row) => total + row[key],
+                0,
+              );
+
+            expect(sum("impressions")).toBe(
+              report.metrics.impressions,
+            );
+
+            expect(sum("views")).toBe(
+              report.metrics.productViews,
+            );
+
+            expect(sum("saves")).toBe(
+              report.metrics.wishlistAdds,
+            );
+
+            expect(sum("outboundClicks")).toBe(
+              report.metrics.shopClicks,
+            );
+
+            expect(
+              sum("directClicks") +
+              sum("detailClicks") +
+              sum("unknownOriginClicks"),
+            ).toBe(report.metrics.shopClicks);
+          }
+        },
+      );
+    }
+
+    it.each(filterCases)(
+      "reconciles commercial estimates for filters %j",
+      async (filters) => {
+        const report = await loadAdminDemoSectionReport(
+          {
+            ...period,
+            ...filters,
+          },
+          "commercial",
+        );
+
+        const estimate =
+          report.simulatedCommercialEstimate;
+
+        expect(estimate).not.toBeNull();
+
+        if (!estimate) {
+          throw new Error("Missing commercial estimate.");
+        }
+
+        expect(
+          estimate.eligibleClicks +
+          estimate.unpricedClicks,
+        ).toBe(report.metrics.shopClicks);
+
+        const products = report.breakdowns.find(
+          (group) => group.dimension === "product",
+        );
+
+        expect(products).toBeDefined();
+
+        const weightedValue =
+          products?.rows.reduce(
+            (sum, row) =>
+              sum +
+              (row.priceMinor ?? 0) *
+              row.metrics.shopClicks,
+            0,
+          ) ?? 0;
+
+        expect(estimate.unpricedClicks).toBe(0);
+
+        expect(
+          estimate.estimatedOrderValueMinor,
+        ).toBe(
+          Math.round(weightedValue * 0.02),
+        );
+
+        expect(
+          estimate.illustrativeCommissionMinor,
+        ).toBe(
+          Math.round(
+            Math.round(weightedValue * 0.02) * 0.15,
+          ),
+        );
+
+        expect(estimate.confirmedPurchases).toBeNull();
+        expect(estimate.actualRevenue).toBeNull();
+        expect(estimate.actualCommission).toBeNull();
+        expect(estimate.actualPayouts).toBeNull();
+      },
+    );
+
+    it(
+      "does not present unavailable history as a valid commercial estimate",
+      async () => {
+        const report = await loadAdminDemoSectionReport(
+          {
+            from: "2026-02-01",
+            to: "2026-02-07",
+          },
+          "commercial",
+        );
+
+        expect(report.historyAvailability).toBe(
+          "UNAVAILABLE",
+        );
+
+        expect(report.metrics.shopClicks).toBe(0);
+
+        expect(
+          report.commercial.estimatedCommercialValueAvailable,
+        ).toBe(false);
+      },
+    );
+
+    it(
+      "does not expose detailed placement rows outside their intended reports",
+      async () => {
+        const report = await loadAdminDemoSectionReport(
+          period,
+          "audience",
+        );
+
+        expect(report.detailedPlacements).toEqual([]);
+        expect(report.simulatedCommercialEstimate).toBeNull();
+      },
+    );
+  });
+
   const request = {
     from: "2026-03-15",
     to: "2026-03-15",
@@ -1215,9 +1451,27 @@ describe("consolidated synthetic analytics reporting", () => {
       "audience",
     );
 
-    expect(report.breakdowns.length).toBe(2);
+    expect(report.breakdowns.length).toBe(3);
 
-    for (const breakdown of report.breakdowns) {
+    expect(
+      report.breakdowns.map((breakdown) => breakdown.dimension).sort(),
+    ).toEqual(["ageBand", "date", "shopperCountry"]);
+
+    const demographicBreakdowns = report.breakdowns.filter(
+      (breakdown) =>
+        breakdown.dimension === "ageBand" ||
+        breakdown.dimension === "shopperCountry",
+    );
+
+    expect(demographicBreakdowns).toHaveLength(2);
+
+    const dailyBreakdown = report.breakdowns.find(
+      (breakdown) => breakdown.dimension === "date",
+    );
+
+    expect(dailyBreakdown).toBeDefined();
+
+    for (const breakdown of demographicBreakdowns) {
       expect(
         breakdown.samplePolicy,
       ).toEqual({

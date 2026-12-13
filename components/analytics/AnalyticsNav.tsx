@@ -57,6 +57,21 @@ export default function AnalyticsNav({
 } = {}) {
   const pathname = usePathname();
 
+  const visibleItems =
+    mode === "demo"
+      ? [
+          ...items,
+          {
+            label: "Products",
+            href: "/admin/analytics/products",
+          },
+          {
+            label: "Commercial",
+            href: "/admin/analytics/commercial",
+          },
+        ]
+      : items;
+
   const sections: Record<string, AnalyticsSection> = {
     "/admin/analytics": "overview",
     "/admin/analytics/veilora-index": "index",
@@ -66,12 +81,14 @@ export default function AnalyticsNav({
     "/admin/analytics/placements": "placements",
     "/admin/analytics/journeys": "journeys",
     "/admin/analytics/acquisition": "acquisition",
+    "/admin/analytics/products": "products",
+    "/admin/analytics/commercial": "commercial",
   };
 
   return (
     <nav className="overflow-x-auto">
       <div className="inline-flex min-w-max items-center gap-1 rounded-2xl border border-black/10 bg-white p-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-        {items.map((item) => {
+        {visibleItems.map((item) => {
           const active =
             item.href === "/admin/analytics"
               ? pathname === item.href

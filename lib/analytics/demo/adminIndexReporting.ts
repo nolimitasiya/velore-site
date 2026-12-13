@@ -1,3 +1,8 @@
+import {
+  estimateDemoCommercialValue,
+  buildDemoPlacementBreakdowns,
+} from "./sectionExtensions";
+
 import "server-only";
 
 import {
@@ -1159,7 +1164,7 @@ export async function loadAdminDemoSectionReport(
     : null;
 
   const breakdowns =
-    SECTION_DIMENSIONS[section].map(
+    Array.from(new Set<SectionDimension>([...SECTION_DIMENSIONS[section], "date"])).map(
       (dimension) =>
         buildSectionRows(
           effectiveDataset,
@@ -1191,7 +1196,76 @@ export async function loadAdminDemoSectionReport(
     ).size,
   });
 
+    const commercialProducts =
+    section === "commercial"
+      ? buildSectionRows(
+          effectiveDataset,
+          "product",
+          currentFilters,
+        ).rows
+      : [];
+
+  const simulatedCommercialEstimate =
+    section === "commercial"
+      ? estimateDemoCommercialValue(
+          commercialProducts.map((row) => ({
+            priceMinor: row.priceMinor ?? null,
+            currency: row.currency ?? null,
+            metrics: row.metrics,
+          })),
+        )
+      : null;
+
+  const placementEvents =
+    section === "placements" || section === "journeys"
+      ? effectiveDataset.events.filter((event) => {
+          if (
+            (currentFilters.from !== undefined &&
+              event.date < currentFilters.from) ||
+            (currentFilters.to !== undefined &&
+              event.date > currentFilters.to)
+          ) {
+            return false;
+          }
+
+          if (
+            currentFilters.discoverySource &&
+            event.discoverySource !==
+              currentFilters.discoverySource
+          ) {
+            return false;
+          }
+
+          return true;
+        })
+      : [];
+
+  const placementSessionCountries = new Map(
+    effectiveDataset.sessions.map((session) => [
+      session.id,
+      session.countryCode,
+    ]),
+  );
+
+  const scopedPlacementEvents =
+    currentFilters.shopperCountry
+      ? placementEvents.filter(
+          (event) =>
+            (placementSessionCountries.get(event.sessionId) ??
+              "UNKNOWN") === currentFilters.shopperCountry,
+        )
+      : placementEvents;
+
+  const detailedPlacements =
+    section === "placements" || section === "journeys"
+      ? buildDemoPlacementBreakdowns(
+          scopedPlacementEvents,
+        )
+      : [];
+
   return Object.freeze({
+    simulatedCommercialEstimate,
+    detailedPlacements,
     mode: "demo" as const,
     synthetic: true as const,
 
@@ -1282,10 +1356,13 @@ export async function loadAdminDemoSectionReport(
       actualRevenue: null,
       actualCommission: null,
 
-      estimatedCommercialValue: null,
+      estimatedCommercialValue:
+      simulatedCommercialEstimate?.estimatedOrderValueMinor ?? null,
 
       estimatedCommercialValueAvailable:
-        false,
+        simulatedCommercialEstimate !== null &&
+        simulatedCommercialEstimate.complete &&
+        comparison.current.to >= "2026-03-01",
     }),
   });
 }

@@ -1,4 +1,5 @@
-import DemoSectionEntryNavigation from "./DemoSectionEntryNavigation";
+import AdminDemoBrandPreview from "./AdminDemoBrandPreview";
+
 import "server-only";
 
 import Link from "next/link";
@@ -112,40 +113,8 @@ export default async function AdminDemoOverview({
     );
   }
 
-  // Brand Portal Preview will reuse the existing brand
-  // presentation contracts in the dedicated F increment.
-  // Never render genuine brand data as simulated data.
   if (dashboard === "brand-preview") {
-    return (
-      <div className="space-y-5">
-        <AnalyticsModeSelector
-          mode="demo"
-          dashboard={dashboard}
-          period={period}
-        />
-
-        <DemoAnalyticsBanner />
-
-        <div className="rounded-[28px] border border-[#e8ddd4] bg-white p-7">
-          <h1 className="text-xl font-semibold">
-            Brand Portal Preview
-          </h1>
-
-          <p className="mt-2 text-sm text-neutral-500">
-            The private simulated brand dashboard is not
-            yet connected.
-          </p>
-
-          <Link
-            href={analyticsHref("demo", "platform", period)}
-            prefetch={false}
-            className="mt-4 inline-block text-sm font-medium text-[#7B2D3E]"
-          >
-            Return to Platform Demo
-          </Link>
-        </div>
-      </div>
-    );
+    return <AdminDemoBrandPreview params={params} />;
   }
 
   let report;
@@ -391,7 +360,7 @@ export default async function AdminDemoOverview({
         Genuine reporting remains available through Live mode.
       </div>
     </div>
-<DemoSectionEntryNavigation />
+
 </>
 );
 }

@@ -9,6 +9,9 @@ export type AnalyticsSearchParams = {
   range?: string;
   from?: string;
   to?: string;
+  country?: string;
+  source?: string;
+  product?: string;
 };
 
 export type AnalyticsMode = "live" | "demo";
