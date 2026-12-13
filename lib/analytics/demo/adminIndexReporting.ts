@@ -742,3 +742,557 @@ export type AdminDemoDrilldownReport =
       typeof loadAdminDemoDrilldownReport
     >
   >;
+
+// ============================================================
+// Consolidated Admin Demo analytics reporting.
+// Reuses the accepted Index reporting cache and aggregation.
+// No database, provider, financial or marketing writes.
+// ============================================================
+
+import {
+  qualifiesDemoSample,
+  type DemoDimension as SectionDimension,
+  type DemoMetrics as SectionMetrics,
+  type DemoMetricRow as SectionMetricRow,
+} from "./aggregateMetrics";
+
+import type {
+  DemoDataset as SectionDataset,
+} from "./types";
+
+export const ADMIN_DEMO_ANALYTICS_SECTIONS = [
+  "insights",
+  "audience",
+  "brands",
+  "products",
+  "placements",
+  "journeys",
+  "acquisition",
+  "commercial",
+] as const;
+
+export type AdminDemoAnalyticsSection =
+  (typeof ADMIN_DEMO_ANALYTICS_SECTIONS)[number];
+
+const SECTION_DIMENSIONS: Readonly<
+  Record<
+    AdminDemoAnalyticsSection,
+    readonly SectionDimension[]
+  >
+> = Object.freeze({
+  insights: [
+    "discoverySource",
+    "date",
+  ],
+
+  audience: [
+    "shopperCountry",
+    "ageBand",
+  ],
+
+  brands: [
+    "brand",
+    "brandMarket",
+  ],
+
+  products: [
+    "product",
+    "productType",
+    "colour",
+    "style",
+    "material",
+    "occasion",
+  ],
+
+  placements: [
+    "discoverySource",
+  ],
+
+  journeys: [
+    "discoverySource",
+  ],
+
+  acquisition: [
+    "acquisitionSource",
+    "date",
+  ],
+
+  commercial: [
+    "brand",
+    "product",
+    "discoverySource",
+  ],
+});
+
+export class DemoSectionNotFoundError extends Error {
+  readonly code = "DEMO_SECTION_NOT_FOUND";
+
+  constructor() {
+    super("Synthetic analytics section not found.");
+    this.name = "DemoSectionNotFoundError";
+  }
+}
+
+function resolveDemoSection(
+  section: AdminDemoAnalyticsSection,
+): AdminDemoAnalyticsSection {
+  if (
+    !ADMIN_DEMO_ANALYTICS_SECTIONS.includes(section)
+  ) {
+    throw new DemoSectionNotFoundError();
+  }
+
+  return section;
+}
+
+function sectionPercentageChange(
+  current: number,
+  previous: number | null,
+): number | null {
+  if (
+    previous === null ||
+    previous === 0
+  ) {
+    return null;
+  }
+
+  return (
+    (current - previous) /
+    previous
+  ) * 100;
+}
+
+function resolveSectionLabel(
+  dimension: SectionDimension,
+  key: string,
+): string {
+  if (dimension === "brand") {
+    const brand = DEMO_BRANDS.find(
+      (item) => item.id === key,
+    );
+
+    if (!brand) {
+      throw new Error(
+        "Unknown synthetic brand identity.",
+      );
+    }
+
+    return brand.name;
+  }
+
+  if (dimension === "product") {
+    const product = DEMO_PRODUCTS.find(
+      (item) => item.id === key,
+    );
+
+    if (!product) {
+      throw new Error(
+        "Unknown synthetic product identity.",
+      );
+    }
+
+    return product.title;
+  }
+
+  return key;
+}
+
+function buildSectionRows(
+  dataset: SectionDataset,
+  dimension: SectionDimension,
+  filters: DemoFilters,
+) {
+  const rows = groupDemoMetrics(
+    dataset,
+    dimension,
+    filters,
+  );
+
+  const demographic =
+    dimension === "ageBand" ||
+    dimension === "shopperCountry";
+
+  const visibleRows = rows.filter((row) => {
+    if (!demographic) {
+      return true;
+    }
+
+    return qualifiesDemoSample(
+      row.metrics,
+      {
+        minimumExposedSessions: 20,
+        minimumExposedShoppers: 5,
+      },
+    );
+  });
+
+  const mapped = visibleRows.map(
+    (row: SectionMetricRow) => {
+      const brand =
+        dimension === "brand"
+          ? DEMO_BRANDS.find(
+              (item) => item.id === row.key,
+            )
+          : undefined;
+
+      const product =
+        dimension === "product"
+          ? DEMO_PRODUCTS.find(
+              (item) => item.id === row.key,
+            )
+          : undefined;
+
+      const productBrand = product
+        ? DEMO_BRANDS.find(
+            (item) => item.id === product.brandId,
+          )
+        : undefined;
+
+      return Object.freeze({
+        key: row.key,
+        label: resolveSectionLabel(
+          dimension,
+          row.key,
+        ),
+
+        metrics: row.metrics,
+
+        score: calculateDemoIndexScore(
+          row.metrics,
+        ),
+
+        brandSlug:
+          brand?.slug ??
+          productBrand?.slug ??
+          null,
+
+        productSlug:
+          product?.slug ?? null,
+
+        brandName:
+          brand?.name ??
+          productBrand?.name ??
+          null,
+
+        catalogueProductCount: brand
+          ? DEMO_PRODUCTS.filter(
+              (item) => item.brandId === brand.id,
+            ).length
+          : null,
+
+        countryCode:
+          brand?.countryCode ?? null,
+
+        currency:
+          product?.currency ?? null,
+
+        priceMinor:
+          product?.priceMinor ?? null,
+
+        productType:
+          product?.productType ?? null,
+
+        synthetic: true as const,
+      });
+    },
+  );
+
+  if (
+    dimension === "date" ||
+    dimension === "month"
+  ) {
+    mapped.sort(
+      (left, right) =>
+        left.key.localeCompare(right.key),
+    );
+  } else {
+    mapped.sort(
+      (left, right) =>
+        right.metrics.impressions -
+          left.metrics.impressions ||
+        left.key.localeCompare(right.key),
+    );
+  }
+
+  return Object.freeze({
+    dimension,
+    rows: Object.freeze(mapped),
+
+    suppressedGroups:
+      demographic
+        ? rows.length - visibleRows.length
+        : 0,
+
+    samplePolicy:
+      demographic
+        ? Object.freeze({
+            minimumExposedSessions: 20,
+            minimumExposedShoppers: 5,
+          })
+        : null,
+  });
+}
+
+function buildSectionComparison(
+  current: SectionMetrics,
+  previous: SectionMetrics | null,
+) {
+  return Object.freeze({
+    sessions: sectionPercentageChange(
+      current.sessions,
+      previous?.sessions ?? null,
+    ),
+
+    identifiedShoppers: sectionPercentageChange(
+      current.identifiedShoppers,
+      previous?.identifiedShoppers ?? null,
+    ),
+
+    impressions: sectionPercentageChange(
+      current.impressions,
+      previous?.impressions ?? null,
+    ),
+
+    productViews: sectionPercentageChange(
+      current.productViews,
+      previous?.productViews ?? null,
+    ),
+
+    wishlistAdds: sectionPercentageChange(
+      current.wishlistAdds,
+      previous?.wishlistAdds ?? null,
+    ),
+
+    shopClicks: sectionPercentageChange(
+      current.shopClicks,
+      previous?.shopClicks ?? null,
+    ),
+
+    brandViews: sectionPercentageChange(
+      current.brandViews,
+      previous?.brandViews ?? null,
+    ),
+
+    searches: sectionPercentageChange(
+      current.searches,
+      previous?.searches ?? null,
+    ),
+  });
+}
+
+export async function loadAdminDemoSectionReport(
+  request: AdminDemoIndexRequest,
+  requestedSection: AdminDemoAnalyticsSection,
+) {
+  // Authentication precedes input validation,
+  // catalogue resolution and cache access.
+  await requireAdminSession({
+    refreshActivity: false,
+  });
+
+  const section =
+    resolveDemoSection(requestedSection);
+
+  const today = formatDemoDate(new Date());
+
+  const {
+    comparison,
+    country,
+    source,
+  } = resolveRequest(request, today);
+
+  const baseFilters =
+    createFilters(country, source);
+
+  const datasetFrom =
+    comparison.available
+      ? comparison.previous.from
+      : comparison.current.from;
+
+  const dataset = indexDatasetCache.get({
+    from: datasetFrom,
+    to: comparison.current.to,
+    today,
+  });
+
+  const historyUnavailable =
+    comparison.current.to < "2026-03-01";
+
+  // A period before synthetic history must never
+  // receive activity from a later reporting period.
+  const effectiveDataset: SectionDataset =
+    historyUnavailable
+      ? {
+          ...dataset,
+          from: comparison.current.from,
+          to: comparison.current.to,
+          sessions: [],
+          shoppers: [],
+          events: [],
+        }
+      : dataset;
+
+  // For partial history, aggregate only available dates.
+  // Retain the original requested dates in the response.
+  const currentFilters: DemoFilters = {
+    ...baseFilters,
+    from:
+      historyUnavailable
+        ? comparison.current.from
+        : comparison.current.from < dataset.from
+          ? dataset.from
+          : comparison.current.from,
+    to: comparison.current.to,
+  };
+
+  const current = aggregateDemoMetrics(
+    effectiveDataset,
+    currentFilters,
+  );
+
+  const previous = comparison.available
+    ? aggregateDemoMetrics(dataset, {
+        ...baseFilters,
+        from: comparison.previous.from,
+        to: comparison.previous.to,
+      })
+    : null;
+
+  const breakdowns =
+    SECTION_DIMENSIONS[section].map(
+      (dimension) =>
+        buildSectionRows(
+          effectiveDataset,
+          dimension,
+          currentFilters,
+        ),
+    );
+
+  const availableFrom = "2026-03-01";
+
+  const historyAvailability =
+    comparison.current.to < availableFrom
+      ? "UNAVAILABLE"
+      : comparison.current.from < availableFrom
+        ? "PARTIAL"
+        : "COMPLETE";
+
+  // Country/age breakdowns have overlapping shopper
+  // identities. Suppressed rows must not be exposed
+  // through an alternative demographic response.
+
+  const catalogue = Object.freeze({
+    fictionalBrands: DEMO_BRANDS.length,
+    fictionalProducts: DEMO_PRODUCTS.length,
+    marketCount: new Set(
+      DEMO_BRANDS.map(
+        (brand) => brand.countryCode,
+      ),
+    ).size,
+  });
+
+  return Object.freeze({
+    mode: "demo" as const,
+    synthetic: true as const,
+
+    section,
+
+    warning: DEMO_WARNING,
+    modelVersion: DEMO_MODEL_VERSION,
+    catalogueVersion: DEMO_CATALOGUE_VERSION,
+
+    reportingDate: today,
+
+    from: comparison.current.from,
+    to: comparison.current.to,
+
+    country: country ?? "all",
+    source: source ?? "all",
+
+    availableFrom,
+    historyAvailability,
+
+    comparison,
+
+    metrics: current,
+    previousMetrics: previous,
+
+    percentageChanges:
+      buildSectionComparison(
+        current,
+        previous,
+      ),
+
+    breakdowns:
+      Object.freeze(breakdowns),
+
+    catalogue,
+
+    audiencePolicy: Object.freeze({
+      minimumExposedSessions: 20,
+      minimumExposedShoppers: 5,
+
+      demographicRowsSuppressed: true,
+
+      uniqueShopperCountsAdditive: false,
+    }),
+
+    capabilities: Object.freeze({
+      observedDiscoveryContext: true,
+
+      sequentialJourneyAttribution: false,
+
+      confirmedPurchases: false,
+      actualRevenue: false,
+      actualCommission: false,
+      actualPayouts: false,
+
+      persistentWishlistBalance: false,
+
+      waitlistConversion: false,
+      brandApplicationConversion: false,
+      confirmedPurchaseConversion: false,
+
+      campaignSpend: false,
+      returnOnAdvertisingSpend: false,
+    }),
+
+    commercial: Object.freeze({
+      retailerReferrals: current.shopClicks,
+
+      directProductCardClicks:
+        current.directClicks,
+
+      productDetailClicks:
+        current.pdpClicks,
+
+      unknownOriginClicks:
+        current.unknownOriginClicks,
+
+      retailerClickThroughRate:
+        current.shopCtr,
+
+      directClickThroughRate:
+        current.directCtr,
+
+      productDetailClickThroughRate:
+        current.pdpCtr,
+
+      confirmedPurchases: null,
+      actualRevenue: null,
+      actualCommission: null,
+
+      estimatedCommercialValue: null,
+
+      estimatedCommercialValueAvailable:
+        false,
+    }),
+  });
+}
+
+export type AdminDemoSectionReport =
+  Awaited<
+    ReturnType<
+      typeof loadAdminDemoSectionReport
+    >
+  >;

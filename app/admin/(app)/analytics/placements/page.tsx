@@ -1,3 +1,4 @@
+import AdminDemoAnalyticsSection from "@/components/analytics/AdminDemoAnalyticsSection";
 import Link from "next/link";
 import AnalyticsNav from "@/components/analytics/AnalyticsNav";
 import { loadPlacementPerformance } from "@/lib/analytics/loadPlacementReports";
@@ -24,7 +25,7 @@ function percent(value: number | null): string {
   return value === null ? "N/A" : `${value.toFixed(1)}%`;
 }
 
-export default async function PlacementPerformancePage({
+async function PlacementPerformancePage({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
@@ -227,4 +228,37 @@ export default async function PlacementPerformancePage({
       </div>
     </div>
   );
+}
+
+type DemoIntegratedPageProps =
+  ({
+  searchParams: Promise<SearchParams>;
+}) & {
+    searchParams: Promise<{
+  mode?: string;
+  dashboard?: string;
+  range?: string;
+  from?: string;
+  to?: string;
+  country?: string;
+  source?: string;
+}>;
+  };
+
+export default async function DemoIntegratedPage(
+  props: DemoIntegratedPageProps,
+) {
+  const query = await props.searchParams;
+
+  if (query.mode === "demo") {
+    return (
+      <AdminDemoAnalyticsSection
+        section="placements"
+        params={query}
+        livePath="/admin/analytics/placements"
+      />
+    );
+  }
+
+  return <PlacementPerformancePage {...props} />;
 }

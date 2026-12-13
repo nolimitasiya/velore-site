@@ -1,3 +1,4 @@
+import DemoSectionEntryNavigation from "./DemoSectionEntryNavigation";
 import "server-only";
 
 import Link from "next/link";
@@ -196,7 +197,8 @@ export default async function AdminDemoOverview({
   const daily = report.breakdowns.date ?? [];
 
   return (
-    <div className="space-y-6">
+<>
+<div className="space-y-6">
       <AnalyticsModeSelector
         mode="demo"
         dashboard={dashboard}
@@ -389,5 +391,7 @@ export default async function AdminDemoOverview({
         Genuine reporting remains available through Live mode.
       </div>
     </div>
-  );
+<DemoSectionEntryNavigation />
+</>
+);
 }

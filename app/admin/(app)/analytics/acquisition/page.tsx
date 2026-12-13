@@ -1,3 +1,4 @@
+import AdminDemoAnalyticsSection from "@/components/analytics/AdminDemoAnalyticsSection";
 import { cookies, headers } from "next/headers";
 import AnalyticsNav from "@/components/analytics/AnalyticsNav";
 import PrelaunchAcquisitionReport from "@/components/analytics/PrelaunchAcquisitionReport";
@@ -246,7 +247,7 @@ function EmptyRow({
   );
 }
 
-export default async function AcquisitionPage({
+async function AcquisitionPage({
   searchParams,
 }: {
   searchParams: Promise<{
@@ -746,8 +747,45 @@ export default async function AcquisitionPage({
           </div>
         </section>
 
-       
+
       </div>
     </div>
   );
+}
+
+type DemoIntegratedPageProps =
+  ({
+  searchParams: Promise<{
+    range?: string;
+    from?: string;
+    to?: string;
+  }>;
+}) & {
+    searchParams: Promise<{
+  mode?: string;
+  dashboard?: string;
+  range?: string;
+  from?: string;
+  to?: string;
+  country?: string;
+  source?: string;
+}>;
+  };
+
+export default async function DemoIntegratedPage(
+  props: DemoIntegratedPageProps,
+) {
+  const query = await props.searchParams;
+
+  if (query.mode === "demo") {
+    return (
+      <AdminDemoAnalyticsSection
+        section="acquisition"
+        params={query}
+        livePath="/admin/analytics/acquisition"
+      />
+    );
+  }
+
+  return <AcquisitionPage {...props} />;
 }

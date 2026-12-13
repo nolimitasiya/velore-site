@@ -102,6 +102,21 @@ export function classifyDemoAnalyticsRoute(
 
   // Only the implemented, authenticated Index detail routes
   // are available in the private Platform Demo dashboard.
+  const implementedSectionPaths = new Set([
+    "/admin/analytics/insights",
+    "/admin/analytics/audience",
+    "/admin/analytics/brands",
+    "/admin/analytics/products",
+    "/admin/analytics/placements",
+    "/admin/analytics/journeys",
+    "/admin/analytics/acquisition",
+    "/admin/analytics/commercial",
+  ]);
+
+  if (implementedSectionPaths.has(normalizedPath)) {
+    return "DEMO_ALLOWED";
+  }
+
   const indexRoot = "/admin/analytics/veilora-index";
 
   const brandDrilldown =

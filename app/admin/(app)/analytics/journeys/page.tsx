@@ -1,3 +1,4 @@
+import AdminDemoAnalyticsSection from "@/components/analytics/AdminDemoAnalyticsSection";
 import Link from "next/link";
 import AnalyticsNav from "@/components/analytics/AnalyticsNav";
 import { loadDiscoveryJourneys } from "@/lib/analytics/loadPlacementReports";
@@ -26,7 +27,7 @@ function originLabel(origin: string): string {
   return "Unknown";
 }
 
-export default async function DiscoveryJourneysPage({
+async function DiscoveryJourneysPage({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
@@ -240,4 +241,37 @@ export default async function DiscoveryJourneysPage({
       </div>
     </div>
   );
+}
+
+type DemoIntegratedPageProps =
+  ({
+  searchParams: Promise<SearchParams>;
+}) & {
+    searchParams: Promise<{
+  mode?: string;
+  dashboard?: string;
+  range?: string;
+  from?: string;
+  to?: string;
+  country?: string;
+  source?: string;
+}>;
+  };
+
+export default async function DemoIntegratedPage(
+  props: DemoIntegratedPageProps,
+) {
+  const query = await props.searchParams;
+
+  if (query.mode === "demo") {
+    return (
+      <AdminDemoAnalyticsSection
+        section="journeys"
+        params={query}
+        livePath="/admin/analytics/journeys"
+      />
+    );
+  }
+
+  return <DiscoveryJourneysPage {...props} />;
 }

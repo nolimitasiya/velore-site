@@ -1054,3 +1054,371 @@ describe("synthetic drilldown authentication boundary", () => {
     ).rejects.toThrow("UNAUTHENTICATED");
   });
 });
+
+import {
+  loadAdminDemoSectionReport as loadSectionReport,
+  ADMIN_DEMO_ANALYTICS_SECTIONS as demoSections,
+  DemoSectionNotFoundError,
+} from "./adminIndexReporting";
+
+describe("consolidated synthetic analytics reporting", () => {
+  const request = {
+    from: "2026-03-15",
+    to: "2026-03-15",
+  };
+
+  for (const section of demoSections) {
+    it(`returns a protected simulated ${section} report`, async () => {
+      const report = await loadSectionReport(
+        request,
+        section,
+      );
+
+      expect(report.mode).toBe("demo");
+      expect(report.synthetic).toBe(true);
+      expect(report.section).toBe(section);
+      expect(report.from).toBe(request.from);
+      expect(report.to).toBe(request.to);
+      expect(report.breakdowns.length).toBeGreaterThan(0);
+    });
+
+    it(`reconciles ${section} with the approved daily totals`, async () => {
+      const report = await loadSectionReport(
+        request,
+        section,
+      );
+
+      expect(report.metrics.sessions).toBe(40);
+      expect(report.metrics.productViews).toBe(109);
+      expect(report.metrics.wishlistAdds).toBe(5);
+      expect(report.metrics.shopClicks).toBe(3);
+    });
+
+    it(`rejects unauthenticated ${section} requests`, async () => {
+      vi.mocked(
+        drilldownRequireAdminSession,
+      ).mockRejectedValueOnce(
+        new Error("UNAUTHENTICATED"),
+      );
+
+      await expect(
+        loadSectionReport(request, section),
+      ).rejects.toThrow("UNAUTHENTICATED");
+    });
+  }
+
+  it("uses identical platform totals across all eight sections", async () => {
+    const reports = [];
+
+    for (const section of demoSections) {
+      reports.push(
+        await loadSectionReport(request, section),
+      );
+    }
+
+    const expected = reports[0].metrics;
+
+    for (const report of reports) {
+      expect(report.metrics).toEqual(expected);
+    }
+  });
+
+  it("preserves selected country and discovery source", async () => {
+    const report = await loadSectionReport(
+      {
+        ...request,
+        country: "GB",
+        source: "SEARCH",
+      },
+      "insights",
+    );
+
+    expect(report.country).toBe("GB");
+    expect(report.source).toBe("SEARCH");
+  });
+
+  it("reconciles fictional brand breakdowns", async () => {
+    const report = await loadSectionReport(
+      request,
+      "brands",
+    );
+
+    const breakdown = report.breakdowns.find(
+      (item) => item.dimension === "brand",
+    );
+
+    expect(breakdown).toBeDefined();
+
+    for (const row of breakdown!.rows) {
+      expect(
+        drilldownBrands.some(
+          (brand) => brand.id === row.key,
+        ),
+      ).toBe(true);
+    }
+
+    for (const metric of [
+      "impressions",
+      "productViews",
+      "wishlistAdds",
+      "shopClicks",
+    ] as const) {
+      expect(
+        breakdown!.rows.reduce(
+          (sum, row) =>
+            sum + row.metrics[metric],
+          0,
+        ),
+      ).toBe(report.metrics[metric]);
+    }
+  });
+
+  it("reconciles fictional product breakdowns", async () => {
+    const report = await loadSectionReport(
+      request,
+      "products",
+    );
+
+    const breakdown = report.breakdowns.find(
+      (item) => item.dimension === "product",
+    );
+
+    expect(breakdown).toBeDefined();
+
+    for (const row of breakdown!.rows) {
+      expect(
+        drilldownProducts.some(
+          (product) => product.id === row.key,
+        ),
+      ).toBe(true);
+    }
+
+    for (const metric of [
+      "impressions",
+      "productViews",
+      "wishlistAdds",
+      "shopClicks",
+    ] as const) {
+      expect(
+        breakdown!.rows.reduce(
+          (sum, row) =>
+            sum + row.metrics[metric],
+          0,
+        ),
+      ).toBe(report.metrics[metric]);
+    }
+  });
+
+  it("applies demographic minimum-sample restrictions", async () => {
+    const report = await loadSectionReport(
+      request,
+      "audience",
+    );
+
+    expect(report.breakdowns.length).toBe(2);
+
+    for (const breakdown of report.breakdowns) {
+      expect(
+        breakdown.samplePolicy,
+      ).toEqual({
+        minimumExposedSessions: 20,
+        minimumExposedShoppers: 5,
+      });
+
+      for (const row of breakdown.rows) {
+        expect(
+          row.metrics.uniqueExposedSessions,
+        ).toBeGreaterThanOrEqual(20);
+
+        expect(
+          row.metrics.uniqueExposedShoppers,
+        ).toBeGreaterThanOrEqual(5);
+      }
+    }
+  });
+
+  it("does not fabricate sequential shopper journeys", async () => {
+    const report = await loadSectionReport(
+      request,
+      "journeys",
+    );
+
+    expect(
+      report.capabilities.observedDiscoveryContext,
+    ).toBe(true);
+
+    expect(
+      report.capabilities.sequentialJourneyAttribution,
+    ).toBe(false);
+  });
+
+  it("keeps conversion and advertising claims unavailable", async () => {
+    const report = await loadSectionReport(
+      request,
+      "acquisition",
+    );
+
+    expect(
+      report.capabilities.waitlistConversion,
+    ).toBe(false);
+
+    expect(
+      report.capabilities.brandApplicationConversion,
+    ).toBe(false);
+
+    expect(
+      report.capabilities.campaignSpend,
+    ).toBe(false);
+
+    expect(
+      report.capabilities.returnOnAdvertisingSpend,
+    ).toBe(false);
+  });
+
+  it("does not expose actual financial or purchase metrics", async () => {
+    const report = await loadSectionReport(
+      request,
+      "commercial",
+    );
+
+    expect(
+      report.commercial.retailerReferrals,
+    ).toBe(report.metrics.shopClicks);
+
+    expect(
+      report.commercial.confirmedPurchases,
+    ).toBeNull();
+
+    expect(
+      report.commercial.actualRevenue,
+    ).toBeNull();
+
+    expect(
+      report.commercial.actualCommission,
+    ).toBeNull();
+
+    expect(
+      report.capabilities.actualPayouts,
+    ).toBe(false);
+  });
+
+  it("reconciles all retailer click origins", async () => {
+    const report = await loadSectionReport(
+      request,
+      "commercial",
+    );
+
+    expect(
+      report.commercial.directProductCardClicks +
+      report.commercial.productDetailClicks +
+      report.commercial.unknownOriginClicks,
+    ).toBe(
+      report.commercial.retailerReferrals,
+    );
+  });
+
+  it("does not invent unavailable historical comparisons", async () => {
+    const report = await loadSectionReport(
+      {
+        from: "2026-03-01",
+        to: "2026-03-01",
+      },
+      "insights",
+    );
+
+    expect(report.comparison.available).toBe(false);
+    expect(report.previousMetrics).toBeNull();
+
+    for (
+      const value of Object.values(
+        report.percentageChanges,
+      )
+    ) {
+      expect(value).toBeNull();
+    }
+  });
+
+  it("identifies partial historical availability", async () => {
+    const report = await loadSectionReport(
+      {
+        from: "2026-02-28",
+        to: "2026-03-01",
+      },
+      "insights",
+    );
+
+    expect(report.historyAvailability).toBe("PARTIAL");
+  });
+
+  it("reconciles partial history with its available activity", async () => {
+    const partial = await loadSectionReport(
+      {
+        from: "2026-02-28",
+        to: "2026-03-01",
+      },
+      "insights",
+    );
+
+    const available = await loadSectionReport(
+      {
+        from: "2026-03-01",
+        to: "2026-03-01",
+      },
+      "insights",
+    );
+
+    expect(partial.from).toBe("2026-02-28");
+    expect(partial.to).toBe("2026-03-01");
+    expect(partial.historyAvailability).toBe("PARTIAL");
+    expect(partial.metrics).toEqual(available.metrics);
+    expect(partial.previousMetrics).toBeNull();
+  });
+
+  it("returns no simulated activity before historical availability", async () => {
+    const report = await loadSectionReport(
+      {
+        from: "2026-02-01",
+        to: "2026-02-28",
+      },
+      "insights",
+    );
+
+    expect(report.historyAvailability).toBe("UNAVAILABLE");
+    expect(report.metrics.sessions).toBe(0);
+    expect(report.metrics.impressions).toBe(0);
+    expect(report.metrics.productViews).toBe(0);
+    expect(report.metrics.wishlistAdds).toBe(0);
+    expect(report.metrics.shopClicks).toBe(0);
+    expect(report.previousMetrics).toBeNull();
+
+    for (const breakdown of report.breakdowns) {
+      expect(breakdown.rows).toHaveLength(0);
+    }
+  });
+
+  it("rejects unknown analytics section identifiers", async () => {
+    await expect(
+      loadSectionReport(
+        request,
+        "unknown-section" as never,
+      ),
+    ).rejects.toBeInstanceOf(
+      DemoSectionNotFoundError,
+    );
+  });
+
+  it("authenticates before validating section identifiers", async () => {
+    vi.mocked(
+      drilldownRequireAdminSession,
+    ).mockRejectedValueOnce(
+      new Error("UNAUTHENTICATED"),
+    );
+
+    await expect(
+      loadSectionReport(
+        request,
+        "unknown-section" as never,
+      ),
+    ).rejects.toThrow("UNAUTHENTICATED");
+  });
+});

@@ -1,3 +1,4 @@
+import AdminDemoAnalyticsSection from "@/components/analytics/AdminDemoAnalyticsSection";
 import { cookies, headers } from "next/headers";
 import Link from "next/link";
 import AnalyticsNav from "@/components/analytics/AnalyticsNav";
@@ -109,7 +110,7 @@ function HealthPill({
   );
 }
 
-export default async function BrandsAnalyticsPage() {
+async function BrandsAnalyticsPage() {
   const data =
     await getJSON(
       "/api/admin/analytics/brands"
@@ -450,4 +451,35 @@ export default async function BrandsAnalyticsPage() {
       </div>
     </div>
   );
+}
+
+type DemoIntegratedPageProps =
+  {
+    searchParams: Promise<{
+  mode?: string;
+  dashboard?: string;
+  range?: string;
+  from?: string;
+  to?: string;
+  country?: string;
+  source?: string;
+}>;
+  };
+
+export default async function DemoIntegratedPage(
+  props: DemoIntegratedPageProps,
+) {
+  const query = await props.searchParams;
+
+  if (query.mode === "demo") {
+    return (
+      <AdminDemoAnalyticsSection
+        section="brands"
+        params={query}
+        livePath="/admin/analytics/brands"
+      />
+    );
+  }
+
+  return <BrandsAnalyticsPage />;
 }

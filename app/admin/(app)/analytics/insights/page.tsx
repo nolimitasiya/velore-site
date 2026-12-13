@@ -1,3 +1,4 @@
+import AdminDemoAnalyticsSection from "@/components/analytics/AdminDemoAnalyticsSection";
 import Link from "next/link";
 import { Fragment } from "react";
 import { cookies, headers} from "next/headers";
@@ -1636,7 +1637,7 @@ function OpportunityRanking({
   );
 }
 
-export default async function InsightsPage({
+async function InsightsPage({
   searchParams,
 }: {
   searchParams: Promise<{
@@ -1857,7 +1858,7 @@ const ageRows =
           }),
       })
     );
-    
+
   const marketRows =
     data.marketExposure.map(
       (row) => ({
@@ -1938,7 +1939,7 @@ const heatmapAgeBands =
           )
       )
     : [age];
-    
+
 
   const maxCountry =
     Math.max(
@@ -2860,4 +2861,45 @@ source !== "all" ? (
       </div>
     </div>
   );
+}
+
+type DemoIntegratedPageProps =
+  ({
+  searchParams: Promise<{
+    range?: string;
+    from?: string;
+    to?: string;
+    market?: string;
+    country?: string;
+    age?: string;
+    source?: string;
+  }>;
+}) & {
+    searchParams: Promise<{
+  mode?: string;
+  dashboard?: string;
+  range?: string;
+  from?: string;
+  to?: string;
+  country?: string;
+  source?: string;
+}>;
+  };
+
+export default async function DemoIntegratedPage(
+  props: DemoIntegratedPageProps,
+) {
+  const query = await props.searchParams;
+
+  if (query.mode === "demo") {
+    return (
+      <AdminDemoAnalyticsSection
+        section="insights"
+        params={query}
+        livePath="/admin/analytics/insights"
+      />
+    );
+  }
+
+  return <InsightsPage {...props} />;
 }

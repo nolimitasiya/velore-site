@@ -83,14 +83,14 @@ describe("Demo analytics route policy", () => {
     "journeys",
     "acquisition",
   ])(
-    "restricts unfinished Demo section %s",
+    "allows implemented Demo section %s",
     (section) => {
       expect(
         classifyDemoAnalyticsRoute(
           `${ROOT}/${section}`,
           ["demo"],
         ),
-      ).toBe("DEMO_UNAVAILABLE");
+      ).toBe("DEMO_ALLOWED");
     },
   );
 
@@ -269,4 +269,71 @@ describe("Demo analytics route policy", () => {
       ),
     ).toBe("INVALID_ANALYTICS_MODE");
   });
+});
+
+describe("consolidated Admin Demo section routes", () => {
+  const sections = [
+    "insights",
+    "audience",
+    "brands",
+    "products",
+    "placements",
+    "journeys",
+    "acquisition",
+    "commercial",
+  ] as const;
+
+  for (const section of sections) {
+    const path = `/admin/analytics/${section}`;
+
+    it(`allows the ${section} Platform Demo route`, () => {
+      expect(
+        classifyDemoAnalyticsUrl(
+          new URL(
+            `https://example.invalid${path}?mode=demo&dashboard=platform`,
+          ),
+        ),
+      ).toBe("DEMO_ALLOWED");
+    });
+
+    it(`denies ${section} in Brand Portal Preview`, () => {
+      expect(
+        classifyDemoAnalyticsUrl(
+          new URL(
+            `https://example.invalid${path}?mode=demo&dashboard=brand-preview`,
+          ),
+        ),
+      ).toBe("DEMO_UNAVAILABLE");
+    });
+
+    it(`does not grant Demo API access for ${section}`, () => {
+      expect(
+        classifyDemoAnalyticsUrl(
+          new URL(
+            `https://example.invalid/api/admin/analytics/${section}?mode=demo`,
+          ),
+        ),
+      ).toBe("DEMO_UNAVAILABLE");
+    });
+
+    it(`preserves Live route classification for ${section}`, () => {
+      expect(
+        classifyDemoAnalyticsUrl(
+          new URL(
+            `https://example.invalid${path}?mode=live`,
+          ),
+        ),
+      ).toBe("NOT_DEMO_REQUEST");
+    });
+
+    it(`rejects unsupported nested ${section} routes`, () => {
+      expect(
+        classifyDemoAnalyticsUrl(
+          new URL(
+            `https://example.invalid${path}/unexpected?mode=demo`,
+          ),
+        ),
+      ).toBe("DEMO_UNAVAILABLE");
+    });
+  }
 });

@@ -1,3 +1,4 @@
+import AdminDemoAnalyticsSection from "@/components/analytics/AdminDemoAnalyticsSection";
 import Link from "next/link";
 import { cookies, headers } from "next/headers";
 
@@ -246,7 +247,7 @@ function RangeLink({
   );
 }
 
-export default async function AudienceAnalyticsPage({
+async function AudienceAnalyticsPage({
   searchParams,
 }: {
   searchParams: Promise<{
@@ -937,7 +938,7 @@ const primaryAgeGroup =
   {primaryAgeGroup}
 </div>
 
-              
+
 
               </div>
 
@@ -956,4 +957,43 @@ const primaryAgeGroup =
       </div>
     </div>
   );
+}
+
+type DemoIntegratedPageProps =
+  ({
+  searchParams: Promise<{
+    range?: string;
+    from?: string;
+    to?: string;
+    country?: string;
+    source?: string;
+  }>;
+}) & {
+    searchParams: Promise<{
+  mode?: string;
+  dashboard?: string;
+  range?: string;
+  from?: string;
+  to?: string;
+  country?: string;
+  source?: string;
+}>;
+  };
+
+export default async function DemoIntegratedPage(
+  props: DemoIntegratedPageProps,
+) {
+  const query = await props.searchParams;
+
+  if (query.mode === "demo") {
+    return (
+      <AdminDemoAnalyticsSection
+        section="audience"
+        params={query}
+        livePath="/admin/analytics/audience"
+      />
+    );
+  }
+
+  return <AudienceAnalyticsPage {...props} />;
 }
