@@ -1,3 +1,6 @@
+import AdminDemoIndexDrilldown from "@/components/analytics/AdminDemoIndexDrilldown";
+import { resolveAnalyticsMode } from "@/lib/analytics/demo/reportNavigation";
+
 import { fetchAdminAnalytics } from "@/lib/admin/analytics/fetchAdminAnalytics";
 import Link from "next/link";
 
@@ -74,6 +77,8 @@ export default async function SignalBrandDetailPage({
   }>;
 
   searchParams: Promise<{
+    mode?: string;
+    dashboard?: string;
     range?: string;
     from?: string;
     to?: string;
@@ -89,6 +94,15 @@ export default async function SignalBrandDetailPage({
 
   const sp =
     await searchParams;
+
+  if (resolveAnalyticsMode(sp.mode) === "demo") {
+    return (
+      <AdminDemoIndexDrilldown
+        scope={{ kind: "signal-brand", group, key, brandSlug }}
+        params={sp}
+      />
+    );
+  }
 
   const range =
     sp.range ?? "30d";

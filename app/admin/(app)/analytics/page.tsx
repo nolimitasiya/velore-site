@@ -2,6 +2,9 @@
 import { cookies, headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import AnalyticsNav from "@/components/analytics/AnalyticsNav";
+import AnalyticsModeSelector from "@/components/analytics/AnalyticsModeSelector";
+import AdminDemoOverview from "@/components/analytics/AdminDemoOverview";
+import { resolveAnalyticsMode, type AnalyticsSearchParams } from "@/lib/analytics/demo/reportNavigation";
 
 import Link from "next/link";
 
@@ -165,9 +168,15 @@ function AnalyticsAreaCard({
 export default async function RevenuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ range?: string; from?: string; to?: string }>;
+  searchParams: Promise<AnalyticsSearchParams>;
 }) {
   const sp = await searchParams;
+
+  const analyticsMode = resolveAnalyticsMode(sp.mode);
+
+  if (analyticsMode === "demo") {
+    return <AdminDemoOverview params={sp} />;
+  }
   const range = sp.range === "today" || sp.range === "7d" || sp.range === "30d" || sp.range === "custom"
   ? sp.range : "30d";
 const fromDate = sp.from ?? "";
@@ -269,7 +278,8 @@ const primaryAgeGroup =
        
         {/* ── Hero ── */}
 
-        <AnalyticsNav />
+        <AnalyticsModeSelector mode="live" period={{ range, from: fromDate, to: toDate }} />
+      <AnalyticsNav mode="live" params={{ range, from: fromDate, to: toDate }} />
 <section className="rounded-[28px] bg-[#7B2D3E] px-6 py-7 shadow-sm md:px-8">
   <div className="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
     <div className="space-y-2">

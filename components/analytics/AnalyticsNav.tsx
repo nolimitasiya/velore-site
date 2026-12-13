@@ -3,6 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import {
+  sharedAnalyticsHref,
+  type AnalyticsSection,
+  type SharedAnalyticsParams,
+} from "@/lib/analytics/demo/sharedAnalyticsNavigation";
+
+import type {
+  AnalyticsMode,
+} from "@/lib/analytics/demo/reportNavigation";
+
 const items = [
   {
     label: "Overview",
@@ -38,8 +48,25 @@ const items = [
 },
 ];
 
-export default function AnalyticsNav() {
+export default function AnalyticsNav({
+  mode = "live",
+  params,
+}: {
+  mode?: AnalyticsMode;
+  params?: SharedAnalyticsParams;
+} = {}) {
   const pathname = usePathname();
+
+  const sections: Record<string, AnalyticsSection> = {
+    "/admin/analytics": "overview",
+    "/admin/analytics/veilora-index": "index",
+    "/admin/analytics/insights": "insights",
+    "/admin/analytics/audience": "audience",
+    "/admin/analytics/brands": "brands",
+    "/admin/analytics/placements": "placements",
+    "/admin/analytics/journeys": "journeys",
+    "/admin/analytics/acquisition": "acquisition",
+  };
 
   return (
     <nav className="overflow-x-auto">
@@ -50,10 +77,34 @@ export default function AnalyticsNav() {
               ? pathname === item.href
               : pathname.startsWith(item.href);
 
+          const href =
+            mode === "live" && params === undefined
+              ? item.href
+              : sharedAnalyticsHref({
+                  section: sections[item.href],
+                  mode,
+                  params,
+                });
+
+          if (!href) {
+            return (
+              <span
+                key={item.href}
+                aria-disabled="true"
+                title="Demo reporting integration pending"
+                className="cursor-not-allowed whitespace-nowrap rounded-xl px-4 py-2 text-sm font-medium text-neutral-300"
+              >
+                {item.label}
+              </span>
+            );
+          }
+
           return (
             <Link
               key={item.href}
-              href={item.href}
+              href={href}
+              prefetch={mode === "demo" ? false : undefined}
+              aria-current={active ? "page" : undefined}
               className={[
                 "rounded-xl px-4 py-2 text-sm font-medium transition",
                 active

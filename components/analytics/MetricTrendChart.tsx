@@ -4,6 +4,11 @@ import {
   useState,
 } from "react";
 
+import {
+  formatTrendMetric,
+  type TrendMetric,
+} from "@/lib/analytics/trendMetricLabels";
+
 type TrendPoint = {
   date: string;
   value: number;
@@ -14,11 +19,13 @@ export default function MetricTrendChart({
   subtitle,
   data,
   range,
+  metric,
 }: {
   title: string;
   subtitle: string;
   data: TrendPoint[];
   range?: string;
+  metric: TrendMetric;
 }) {
   const [
     hoveredIndex,
@@ -222,11 +229,7 @@ export default function MetricTrendChart({
             </div>
 
             <div className="mt-0.5 text-xs text-neutral-500">
-              {hovered.value}{" "}
-              signup
-              {hovered.value === 1
-                ? ""
-                : "s"}
+              {formatTrendMetric(hovered.value, metric)}
             </div>
           </div>
         )}

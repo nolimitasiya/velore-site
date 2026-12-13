@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { compareRankMomentum } from "@/lib/analytics/marketSignalMomentum";
 
 type SortKey =
   | "currentRank"
@@ -38,9 +39,10 @@ type MarketSignalRow = {
     | "UP"
     | "DOWN"
     | "STABLE"
-    | "LOW_SAMPLE";
+    | "LOW_SAMPLE" | null;
 
-  momentum: number;
+  momentum?: number | null;
+  comparisonAvailable?: boolean;
 };
 
 function percent(
@@ -55,15 +57,25 @@ function RankBadge({
   rank,
   previousRank,
   rankChange,
+  comparisonAvailable = true,
 }: {
   rank: number | null;
   previousRank: number | null;
   rankChange: number | null;
+  comparisonAvailable?: boolean;
 }) {
   if (rank == null) {
     return (
       <span className="text-xs text-neutral-400">
         —
+      </span>
+    );
+  }
+
+  if (!comparisonAvailable) {
+    return (
+      <span className="font-semibold text-black">
+        #{rank}
       </span>
     );
   }
@@ -128,6 +140,14 @@ function MomentumBadge({
 }: {
   status: MarketSignalRow["momentumStatus"];
 }) {
+  if (status === null) {
+    return (
+      <span className="text-xs text-neutral-400">
+        Comparison unavailable
+      </span>
+    );
+  }
+
   if (status === "LOW_SAMPLE") {
     return (
       <span className="inline-flex whitespace-nowrap items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700">
@@ -177,16 +197,18 @@ export default function MarketSignalTable({
   to = "",
   country = "all",
   source = "all",
+  mode = "live",
 }: {
   title: string;
   subtitle: string;
-  rows: MarketSignalRow[];
+  rows: readonly MarketSignalRow[];
   signalGroup: string;
   range?: string;
   from?: string;
   to?: string;
   country?: string;
   source?: string;
+  mode?: "live" | "demo";
 }) {
   const [sortKey, setSortKey] =
     useState<SortKey>("currentRank");
@@ -218,6 +240,24 @@ export default function MarketSignalTable({
 
   const sortedRows = useMemo(() => {
     return [...rows].sort((a, b) => {
+      if (sortKey === "momentum") {
+        return compareRankMomentum(a, b, sortDirection);
+      }
+      if (
+        mode === "demo" &&
+        sortKey === "currentRank"
+      ) {
+        const aMissing = a[sortKey] == null;
+        const bMissing = b[sortKey] == null;
+
+        if (aMissing !== bMissing) {
+          return aMissing ? 1 : -1;
+        }
+
+        if (aMissing && bMissing) {
+          return 0;
+        }
+      }
       const aValue =
         Number(a[sortKey] ?? 0);
 
@@ -228,7 +268,7 @@ export default function MarketSignalTable({
         ? aValue - bValue
         : bValue - aValue;
     });
-  }, [rows, sortKey, sortDirection]);
+  }, [rows, sortKey, sortDirection, mode]);
 
   function SortHeader({
     label,
@@ -345,7 +385,7 @@ export default function MarketSignalTable({
 
               <th className="px-4 py-3 text-right">
                 <SortHeader
-                  label="Momentum"
+                  label="Momentum (rank change)"
                   column="momentum"
                 />
               </th>
@@ -362,7 +402,7 @@ export default function MarketSignalTable({
   <Link
     href={`/admin/analytics/veilora-index/signal/${signalGroup}/${encodeURIComponent(
   row.key
-)}?range=${range}&from=${from}&to=${to}&country=${country}&source=${source}`}
+)}?range=${range}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&country=${encodeURIComponent(country)}&source=${encodeURIComponent(source)}${mode === "demo" ? "&mode=demo&dashboard=platform" : ""}`}
     className="transition hover:text-[#7B2D3E] hover:underline"
   >
     {row.label}
@@ -371,6 +411,10 @@ export default function MarketSignalTable({
 
                 <td className="px-4 py-3.5 text-right">
                   <RankBadge
+                    comparisonAvailable={
+                      mode !== "demo" ||
+                      row.comparisonAvailable !== false
+                    }
                     rank={row.currentRank}
                     previousRank={
                       row.previousRank

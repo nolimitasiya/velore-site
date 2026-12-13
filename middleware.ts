@@ -1,3 +1,7 @@
+import {
+  classifyDemoAnalyticsRoute,
+} from "@/lib/analytics/demo/demoRoutePolicy";
+
 
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
@@ -103,9 +107,9 @@ function isLaunchPublicPage(pathname: string) {
     pathname === "/diary" ||
     pathname.startsWith("/diary/") ||
     pathname === "/campaign/graduation" ||
-    pathname.startsWith("/campaign/graduation/") 
-    
-    
+    pathname.startsWith("/campaign/graduation/")
+
+
   );
 }
 
@@ -131,7 +135,7 @@ function isLaunchPublicApi(pathname: string) {
     pathname.startsWith("/api/clicks/")||
     pathname.startsWith("/api/out/") ||
     pathname === "/api/campaign/graduation-login" ||
-    pathname === "/api/campaign/graduation-logout" 
+    pathname === "/api/campaign/graduation-logout"
   );
 }
 
@@ -194,11 +198,77 @@ function isUnauthedAllowedRoute(pathname: string) {
     pathname.startsWith("/api/currency/") ||
     pathname.startsWith("/api/shopper-preferences/")
 
-    
+
   );
 }
 
 export async function middleware(req: NextRequest) {
+  // Demo reporting is private to supported Admin routes.
+  // Never allow unsupported Demo requests to fall back
+  // to genuine analytics or existing Live export APIs.
+  const veiloraDemoRouteDecision =
+    classifyDemoAnalyticsRoute(
+      req.nextUrl.pathname,
+      req.nextUrl.searchParams.getAll("mode"),
+      req.nextUrl.searchParams.getAll("dashboard"),
+    );
+
+  if (
+    veiloraDemoRouteDecision === "DEMO_UNAVAILABLE" ||
+    veiloraDemoRouteDecision === "INVALID_ANALYTICS_MODE"
+  ) {
+    const invalid =
+      veiloraDemoRouteDecision === "INVALID_ANALYTICS_MODE";
+
+    const status = invalid ? 400 : 404;
+
+    const message = invalid
+      ? "Invalid analytics reporting mode."
+      : "Demo reporting is unavailable for this destination.";
+
+    const headers = {
+      "Cache-Control": "private, no-store, max-age=0",
+      "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex, nofollow",
+    };
+
+    const pathname = req.nextUrl.pathname;
+
+    if (
+      pathname === "/api/admin/analytics" ||
+      pathname.startsWith("/api/admin/analytics/")
+    ) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          error: message,
+          code: invalid
+            ? "INVALID_ANALYTICS_MODE"
+            : "DEMO_REPORT_UNAVAILABLE",
+        }),
+        {
+          status,
+          headers: {
+            ...headers,
+            "Content-Type": "application/json; charset=utf-8",
+          },
+        },
+      );
+    }
+
+    return new Response(
+      message +
+        " Return to a supported Admin analytics section.",
+      {
+        status,
+        headers: {
+          ...headers,
+          "Content-Type": "text/plain; charset=utf-8",
+        },
+      },
+    );
+  }
+
   const { pathname } = req.nextUrl;
   const launchMode =
     resolveLaunchPhase({
@@ -245,8 +315,8 @@ if (
       isAdminApi(pathname) ||
       isBrandPage(pathname) ||
       isBrandApi(pathname) ||
-      isAccountPage(pathname) ||   
-      isAccountApi(pathname);       
+      isAccountPage(pathname) ||
+      isAccountApi(pathname);
 
     if (!allowPublic) {
       const url = req.nextUrl.clone();
@@ -300,7 +370,7 @@ if (
     }
   }
 
-  
+
 
   if (accountRoute && !isPublicAccountRoute) {
   /*

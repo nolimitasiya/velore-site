@@ -408,6 +408,7 @@ while (
 {/* Signup activity */}
 <MetricTrendChart
   title="Signup activity"
+  metric="signups"
   subtitle={`${periodSignupCount} waitlist signup${
     periodSignupCount === 1
       ? ""

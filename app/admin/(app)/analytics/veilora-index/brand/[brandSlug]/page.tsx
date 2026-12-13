@@ -1,3 +1,6 @@
+import AdminDemoIndexDrilldown from "@/components/analytics/AdminDemoIndexDrilldown";
+import { resolveAnalyticsMode } from "@/lib/analytics/demo/reportNavigation";
+
 import { fetchAdminAnalytics } from "@/lib/admin/analytics/fetchAdminAnalytics";
 import Link from "next/link";
 
@@ -61,6 +64,8 @@ export default async function BrandIntelligencePage({
   }>;
 
   searchParams: Promise<{
+    mode?: string;
+    dashboard?: string;
     range?: string;
     from?: string;
     to?: string;
@@ -74,6 +79,15 @@ export default async function BrandIntelligencePage({
 
   const sp =
     await searchParams;
+
+  if (resolveAnalyticsMode(sp.mode) === "demo") {
+    return (
+      <AdminDemoIndexDrilldown
+        scope={{ kind: "brand", brandSlug }}
+        params={sp}
+      />
+    );
+  }
 
   const range =
     sp.range ?? "30d";

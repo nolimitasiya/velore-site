@@ -1,9 +1,21 @@
 import { cookies, headers } from "next/headers";
 import AnalyticsNav from "@/components/analytics/AnalyticsNav";
+import AnalyticsModeSelector from "@/components/analytics/AnalyticsModeSelector";
 import MetricTrendChart from "@/components/analytics/MetricTrendChart";
 import MarketSignalTable from "@/components/analytics/MarketSignalTable";
 import Link from "next/link";
 import PerformanceTrendChart from "@/components/analytics/PerformanceTrendChart";
+import DemoAnalyticsBanner from "@/components/analytics/DemoAnalyticsBanner";
+import {
+  loadAdminDemoIndexReport,
+} from "@/lib/analytics/demo/adminIndexReporting";
+import {
+  resolveAnalyticsMode,
+} from "@/lib/analytics/demo/reportNavigation";
+import {
+  formatDemoDate,
+  parseDemoDate,
+} from "@/lib/analytics/demo/calendar";
 
 export const dynamic = "force-dynamic";
 
@@ -366,6 +378,8 @@ export default async function VeiloraIndexPage({
   searchParams,
 }: {
   searchParams: Promise<{
+  mode?: string;
+  dashboard?: string;
   range?: string;
   from?: string;
   to?: string;
@@ -374,6 +388,36 @@ export default async function VeiloraIndexPage({
 }>;
 }) {
   const sp = await searchParams;
+
+  const mode = resolveAnalyticsMode(sp.mode);
+  const isDemo = mode === "demo";
+
+  if (
+    isDemo &&
+    sp.dashboard !== undefined &&
+    sp.dashboard !== "platform"
+  ) {
+    throw new Error(
+      "Unsupported Demo Index dashboard."
+    );
+  }
+
+  if (
+    isDemo &&
+    sp.range !== undefined &&
+    ![
+      "today",
+      "7d",
+      "30d",
+      "90d",
+      "1y",
+      "custom",
+    ].includes(sp.range)
+  ) {
+    throw new Error(
+      "Invalid Demo Index reporting range."
+    );
+  }
 
   const range =
   sp.range === "today" ||
@@ -400,9 +444,63 @@ export default async function VeiloraIndexPage({
     ? sp.source.toUpperCase()
     : "all";
 
-  const data = await getJSON(
-  `/api/admin/analytics/index-overview?range=${range}&from=${fromDate}&to=${toDate}&country=${country}&source=${source}`
-);
+  const demoReport = isDemo
+  ? await (async () => {
+      const today = formatDemoDate(new Date());
+
+      let reportFrom: string;
+      let reportTo: string;
+
+      if (range === "custom") {
+        reportFrom = fromDate;
+        reportTo = toDate;
+
+        parseDemoDate(reportFrom);
+        parseDemoDate(reportTo);
+      } else {
+        const days =
+          range === "today" ? 1 :
+          range === "7d" ? 7 :
+          range === "90d" ? 90 :
+          range === "1y" ? 365 : 30;
+
+        const start = parseDemoDate(today);
+
+        start.setUTCDate(
+          start.getUTCDate() - days + 1
+        );
+
+        reportFrom = formatDemoDate(start);
+        reportTo = today;
+      }
+
+      return loadAdminDemoIndexReport({
+        from: reportFrom,
+        to: reportTo,
+        country,
+        source,
+      });
+    })()
+  : null;
+
+const data = isDemo
+  ? {
+      ...demoReport!,
+      marketSignals: {
+        productTypes: demoReport!.marketSignals.productTypes.slice(0, 20),
+        colours: demoReport!.marketSignals.colours.slice(0, 20),
+        styles: demoReport!.marketSignals.styles.slice(0, 20),
+        materials: demoReport!.marketSignals.materials.slice(0, 20),
+        occasions: demoReport!.marketSignals.occasions.slice(0, 20),
+      },
+      trends: demoReport!.trends.map((point) => ({
+        ...point,
+        views: point.productViews,
+      })),
+    }
+  : await getJSON(
+      `/api/admin/analytics/index-overview?range=${range}&from=${fromDate}&to=${toDate}&country=${country}&source=${source}`
+    );
 
 const discoverySources =
   data?.discoverySources ?? [];
@@ -416,11 +514,13 @@ const discoverySources =
   const unmetDemand =
     data?.unmetDemand ?? [];
 
-  const brands =
-    data?.brands ?? [];
+  const brands = isDemo
+    ? (data?.brands ?? []).slice(0, 20)
+    : data?.brands ?? [];
 
-  const products =
-     data?.products ?? [];
+  const products = isDemo
+    ? (data?.products ?? []).slice(0, 25)
+    : data?.products ?? [];
 
   const countries =
   data?.countries ?? [];
@@ -502,6 +602,7 @@ const allMarketSignals = [
 ];
 
 const biggestClimber =
+  isDemo && !demoReport?.comparison.available ? null :
   allMarketSignals
     .filter(
       (row: any) =>
@@ -516,6 +617,7 @@ const biggestClimber =
     )[0] ?? null;
 
 const biggestFaller =
+  isDemo && !demoReport?.comparison.available ? null :
   allMarketSignals
     .filter(
       (row: any) =>
@@ -546,6 +648,7 @@ const strongestIntent =
     )[0] ?? null;
 
 const newestEntrant =
+  isDemo && !demoReport?.comparison.available ? null :
   allMarketSignals
     .filter(
       (row: any) =>
@@ -611,7 +714,83 @@ function getSignalLeader(rows: any[]) {
   return (
     <div className="min-h-screen bg-neutral-50/70">
       <div className="mx-auto w-full max-w-[1600px] space-y-8 p-6 md:p-8">
-        <AnalyticsNav />
+        {isDemo ? (
+  <div className="space-y-4">
+    <DemoAnalyticsBanner />
+
+{demoReport?.historyAvailability === "PARTIAL" ? (
+  <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+    This reporting period contains partial simulated
+    history. Available activity begins on{" "}
+    {demoReport.availableFrom}.
+    Earlier dates are unavailable, not zero activity.
+  </div>
+) : null}
+
+{demoReport?.historyAvailability === "UNAVAILABLE" ? (
+  <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+    No simulated history is available for this period.
+    The synthetic dataset begins on 1 March 2026.
+  </div>
+) : null}
+
+    <AnalyticsModeSelector
+      mode="demo"
+      section="index"
+      period={{
+        range,
+        from: demoReport?.from,
+        to: demoReport?.to,
+        country,
+        source,
+      }}
+    />
+
+    <AnalyticsNav
+      mode="demo"
+      params={{
+        range,
+        from: demoReport?.from,
+        to: demoReport?.to,
+        country,
+        source,
+      }}
+    />
+
+    {demoReport &&
+    !demoReport.comparison.available ? (
+      <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        Historical comparisons are unavailable
+        for this reporting period.
+      </div>
+    ) : null}
+  </div>
+) : (
+  <>
+    <AnalyticsModeSelector
+      mode="live"
+      section="index"
+      period={{
+        range,
+        from: fromDate,
+        to: toDate,
+        country,
+        source,
+      }}
+    />
+
+    <AnalyticsNav
+      mode="live"
+      params={{
+        range,
+        from: fromDate,
+        to: toDate,
+        country,
+        source,
+      }}
+    />
+  </>
+)}
 
         {/* Hero */}
         <section className="rounded-[28px] bg-[#7B2D3E] px-6 py-7 shadow-sm md:px-8">
@@ -625,7 +804,7 @@ function getSignalLeader(rows: any[]) {
             </h1>
 
             <p className="mt-2 max-w-3xl text-sm leading-6 text-white/60">
-              Live signals of shopper demand,
+              {isDemo ? "Simulated" : "Live"} signals of shopper demand,
               product exposure, interest,
               consideration and purchase intent
               across Veilora.
@@ -657,7 +836,11 @@ function getSignalLeader(rows: any[]) {
       return (
         <Link
           key={value}
-          href={`/admin/analytics/veilora-index?range=${value}&country=${country}&source=${source}`}
+          href={
+  isDemo
+    ? `/admin/analytics/veilora-index?mode=demo&dashboard=platform&range=${value}&country=${encodeURIComponent(country)}&source=${encodeURIComponent(source)}`
+    : `/admin/analytics/veilora-index?range=${value}&country=${country}&source=${source}`
+}
           className={
             active
               ? "rounded-full bg-[#7B2D3E] px-3.5 py-2 text-xs font-semibold text-white"
@@ -670,7 +853,11 @@ function getSignalLeader(rows: any[]) {
     })}
 
     <Link
-      href={`/admin/analytics/veilora-index?range=custom&country=${country}&source=${source}`}
+      href={
+  isDemo
+    ? `/admin/analytics/veilora-index?mode=demo&dashboard=platform&range=custom&from=${demoReport?.from}&to=${demoReport?.to}&country=${encodeURIComponent(country)}&source=${encodeURIComponent(source)}`
+    : `/admin/analytics/veilora-index?range=custom&country=${country}&source=${source}`
+}
       className={
         range === "custom"
           ? "rounded-full bg-[#7B2D3E] px-3.5 py-2 text-xs font-semibold text-white"
@@ -687,6 +874,12 @@ function getSignalLeader(rows: any[]) {
   method="GET"
   className="flex items-center gap-2"
 >
+{isDemo ? (
+  <>
+    <input type="hidden" name="mode" value="demo" />
+    <input type="hidden" name="dashboard" value="platform" />
+  </>
+) : null}
   <input
     type="hidden"
     name="range"
@@ -777,6 +970,12 @@ function getSignalLeader(rows: any[]) {
       method="GET"
       className="flex flex-col gap-3 sm:flex-row sm:items-end"
     >
+{isDemo ? (
+  <>
+    <input type="hidden" name="mode" value="demo" />
+    <input type="hidden" name="dashboard" value="platform" />
+  </>
+) : null}
       <input
         type="hidden"
         name="range"
@@ -803,7 +1002,7 @@ function getSignalLeader(rows: any[]) {
         <input
           type="date"
           name="from"
-          defaultValue={fromDate}
+          defaultValue={isDemo ? demoReport?.from : fromDate}
           required
           className="rounded-xl border border-black/10 bg-white px-3 py-2 text-sm text-black outline-none focus:border-[#7B2D3E]/40"
         />
@@ -817,7 +1016,7 @@ function getSignalLeader(rows: any[]) {
         <input
           type="date"
           name="to"
-          defaultValue={toDate}
+          defaultValue={isDemo ? demoReport?.to : toDate}
           required
           className="rounded-xl border border-black/10 bg-white px-3 py-2 text-sm text-black outline-none focus:border-[#7B2D3E]/40"
         />
@@ -833,6 +1032,12 @@ function getSignalLeader(rows: any[]) {
   </section>
 ) : null}
 
+        {isDemo && demoReport?.historyAvailability === "UNAVAILABLE" ? (
+          <section className="rounded-2xl border border-amber-200 bg-white p-6 text-sm text-neutral-600">
+            Metrics, rankings and trends are unavailable for this period. Select a period on or after 1 March 2026.
+          </section>
+        ) : (
+          <>
         {/* Funnel */}
         <section className="space-y-4">
           <div>
@@ -948,6 +1153,7 @@ function getSignalLeader(rows: any[]) {
   <div className="grid gap-4 xl:grid-cols-2">
     <MetricTrendChart
       title="Search demand"
+      metric="searches"
       subtitle="Shopper searches over time"
       data={trends.map(
         (row: any) => ({
@@ -959,6 +1165,7 @@ function getSignalLeader(rows: any[]) {
 
     <MetricTrendChart
       title="Product interest"
+      metric="productViews"
       subtitle="Product detail views over time"
       data={trends.map(
         (row: any) => ({
@@ -970,6 +1177,7 @@ function getSignalLeader(rows: any[]) {
 
     <MetricTrendChart
       title="Consideration"
+      metric="wishlistAdds"
       subtitle="Wishlist adds over time"
       data={trends.map(
         (row: any) => ({
@@ -981,6 +1189,7 @@ function getSignalLeader(rows: any[]) {
 
     <MetricTrendChart
       title="Shopping intent"
+      metric="shopClicks"
       subtitle="Outbound shop clicks over time"
       data={trends.map(
         (row: any) => ({
@@ -1028,17 +1237,31 @@ function getSignalLeader(rows: any[]) {
     {row.label}
   </div>
 
-  <RankBadge
+  {isDemo && !demoReport?.comparison.available ? (
+  <span className="font-semibold text-black">
+    {row.currentRank == null
+      ? "—"
+      : `#${row.currentRank}`}
+  </span>
+) : (
+<RankBadge
     rank={row.currentRank}
     previousRank={row.previousRank}
     rankChange={row.rankChange}
   />
+)}
 </div>
 
                 <div className="mt-3">
-                  <MomentumBadge
+                  {isDemo && row.momentumStatus == null ? (
+  <span className="text-xs text-neutral-400">
+    Comparison unavailable
+  </span>
+) : (
+<MomentumBadge
                     status={row.momentumStatus}
                     />
+)}
                 </div>
 
                 <div className="mt-4 border-t border-black/5 pt-3">
@@ -1150,10 +1373,10 @@ function getSignalLeader(rows: any[]) {
   </div>
 
   <div className="grid gap-4 xl:grid-cols-2">
-    <MarketSignalTable
+    <MarketSignalTable mode={mode}
   title="Product types"
   subtitle="Performance by clothing category"
-  rows={marketSignals.productTypes}
+  rows={isDemo ? marketSignals.productTypes.slice(0, 20) : marketSignals.productTypes}
   signalGroup="productTypes"
   range={range}
   from={fromDate}
@@ -1163,10 +1386,10 @@ function getSignalLeader(rows: any[]) {
 
 />
 
-<MarketSignalTable
+<MarketSignalTable mode={mode}
   title="Colours"
   subtitle="Which colours are attracting shoppers"
-  rows={marketSignals.colours}
+  rows={isDemo ? marketSignals.colours.slice(0, 20) : marketSignals.colours}
   signalGroup="colours"
   range={range}
   from={fromDate}
@@ -1176,10 +1399,10 @@ function getSignalLeader(rows: any[]) {
 
 />
 
-<MarketSignalTable
+<MarketSignalTable mode={mode}
   title="Styles"
   subtitle="Style preferences emerging across Veilora"
-  rows={marketSignals.styles}
+  rows={isDemo ? marketSignals.styles.slice(0, 20) : marketSignals.styles}
   signalGroup="styles"
   range={range}
   from={fromDate}
@@ -1188,10 +1411,10 @@ function getSignalLeader(rows: any[]) {
   source={source}
 />
 
-<MarketSignalTable
+<MarketSignalTable mode={mode}
   title="Materials"
   subtitle="Material preferences and purchase intent"
-  rows={marketSignals.materials}
+  rows={isDemo ? marketSignals.materials.slice(0, 20) : marketSignals.materials}
   signalGroup="materials"
   range={range}
   from={fromDate}
@@ -1201,10 +1424,10 @@ function getSignalLeader(rows: any[]) {
 
 />
 
-<MarketSignalTable
+<MarketSignalTable mode={mode}
   title="Occasions"
   subtitle="How shoppers engage with products by occasion"
-  rows={marketSignals.occasions}
+  rows={isDemo ? marketSignals.occasions.slice(0, 20) : marketSignals.occasions}
   signalGroup="occasions"
   range={range}
   from={fromDate}
@@ -1216,6 +1439,16 @@ function getSignalLeader(rows: any[]) {
 </section>
 
         {/* Search intelligence */}
+
+{isDemo ? (
+  <div className="rounded-2xl border border-[#e8ddd4] bg-white px-4 py-3 text-xs leading-5 text-neutral-500">
+    Simulated search-result availability is calculated
+    using deterministic token matching against the
+    fixed fictional catalogue. These figures do not
+    represent genuine searches, production search
+    results or historical inventory availability.
+  </div>
+) : null}
         <section className="grid gap-4 xl:grid-cols-2">
           <div className="overflow-hidden rounded-[28px] border border-black/10 bg-white">
             <div className="border-b border-[#e8ddd4] bg-[#fdf7f4] px-5 py-4">
@@ -1406,7 +1639,8 @@ function getSignalLeader(rows: any[]) {
     `&from=${encodeURIComponent(fromDate)}` +
     `&to=${encodeURIComponent(toDate)}` +
     `&country=${encodeURIComponent(country)}` +
-    `&source=${encodeURIComponent(source)}`
+    `&source=${encodeURIComponent(source)}` +
+    (isDemo ? "&mode=demo&dashboard=platform" : "")
   }
   className="font-medium text-black transition hover:text-[#7B2D3E] hover:underline"
 >
@@ -1624,6 +1858,8 @@ function getSignalLeader(rows: any[]) {
   </div>
 </section>
 
+          </>
+        )}
       </div>
     </div>
   );
