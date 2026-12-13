@@ -49,6 +49,25 @@ vi.mock("resend", () => ({
 
 vi.mock("server-only", () => ({}));
 
+vi.mock("@/lib/analytics/internalAnalyticsTraffic", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/analytics/internalAnalyticsTraffic")
+  >();
+
+  return {
+    ...actual,
+    classifyInternalAnalyticsTraffic: vi.fn(),
+  };
+});
+
+import {
+  classifyInternalAnalyticsTraffic,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+
+const internalTrafficMock = vi.mocked(
+  classifyInternalAnalyticsTraffic,
+);
+
 vi.mock("@/lib/launch/resolveLaunchAccess", () => ({
   resolveLaunchAccess: vi.fn(),
 }));
@@ -179,6 +198,7 @@ function makeRequest(
 describe("POST /api/brand-apply acquisition consent", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
     vi.stubEnv("LAUNCH_MODE", "false");
     vi.stubEnv("EARLY_ACCESS_MODE", "false");
 
@@ -272,6 +292,27 @@ describe("POST /api/brand-apply acquisition consent", () => {
 
     expect(response.headers.get("set-cookie")).toBeNull();
   }
+
+
+  it.each([
+    "INTERNAL_ADMIN",
+    "INTERNAL_BRAND",
+    "INTERNAL_SYNTHETIC",
+    "UNRESOLVED",
+  ] as const)(
+    "preserves application and notifications without attribution for %s",
+    async (classification) => {
+      internalTrafficMock.mockResolvedValue(classification);
+
+      const request = makeRequest();
+
+      await expectApplication(request, emptyAttribution);
+
+      expect(internalTrafficMock).toHaveBeenCalledWith(request);
+      expect(analyticsFindMock).not.toHaveBeenCalled();
+      expect(phaseAccessMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("preserves accepted acquisition attribution in the database and Klaviyo", async () => {
     await expectApplication(

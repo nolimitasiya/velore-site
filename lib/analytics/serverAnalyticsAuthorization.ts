@@ -1,6 +1,11 @@
 import "server-only";
 
 import {
+  classifyInternalAnalyticsTraffic,
+  shouldSuppressLiveAnalytics,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+
+import {
   resolveLaunchPhase,
 } from "@/lib/launch/accessPolicy";
 
@@ -36,6 +41,14 @@ export async function isServerOptionalAnalyticsAuthorized(
   });
 
   if (phase === "PRE_LAUNCH") {
+    return false;
+  }
+
+  const classification = await classifyInternalAnalyticsTraffic(
+    request,
+  );
+
+  if (shouldSuppressLiveAnalytics(classification)) {
     return false;
   }
 

@@ -112,6 +112,45 @@ describe("BrandSession access control", () => {
     expect(findMembershipMock).not.toHaveBeenCalled();
   });
 
+
+  it("forwards non-refreshing validation while checking account identity", async () => {
+    await expect(
+      requireBrandSession({ refreshActivity: false }),
+    ).resolves.toEqual({
+      userId: USER_ID,
+    });
+
+    expect(getBrandSessionMock).toHaveBeenCalledWith(
+      SESSION_TOKEN,
+      { refreshActivity: false },
+    );
+
+    expect(findUserMock).toHaveBeenCalledWith({
+      where: { id: USER_ID },
+      select: { id: true },
+    });
+
+    expect(findMembershipMock).not.toHaveBeenCalled();
+  });
+
+  it("preserves the default authentication contract", async () => {
+    await expect(requireBrandSession()).resolves.toEqual({
+      userId: USER_ID,
+    });
+
+    expect(getBrandSessionMock).toHaveBeenCalledExactlyOnceWith(
+      SESSION_TOKEN,
+    );
+  });
+
+  it("rejects missing users during non-refreshing validation", async () => {
+    findUserMock.mockResolvedValue(null);
+
+    await expect(
+      requireBrandSession({ refreshActivity: false }),
+    ).rejects.toThrow("UNAUTHENTICATED");
+  });
+
   it("allows access when the user belongs to the selected brand", async () => {
     await expect(requireBrandContext()).resolves.toEqual({
       userId: USER_ID,

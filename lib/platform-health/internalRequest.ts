@@ -1,4 +1,4 @@
-import type { NextRequest } from "next/server";
+export type InternalRequestHeaders = Pick<Request, "headers">;
 
 export type VeiloraInternalRequestType =
   | "LOAD_TEST"
@@ -28,7 +28,7 @@ const INTERNAL_REQUESTS: Record<
 };
 
 export function isTrustedInternalRequest(
-  req: NextRequest,
+  req: InternalRequestHeaders,
   type: VeiloraInternalRequestType
 ): boolean {
   const definition =
@@ -69,7 +69,7 @@ export function isTrustedInternalRequest(
  * independent load-test and health-check logic.
  */
 export function isSyntheticInternalRequest(
-  req: NextRequest
+  req: InternalRequestHeaders
 ): boolean {
   return (
     isTrustedInternalRequest(

@@ -1,6 +1,10 @@
 // C:\Users\Asiya\projects\dalra\components\admin\AdminTopBar.tsx
 "use client";
 
+import {
+  beginAnalyticsAuthenticationTransition,
+} from "@/lib/analytics/clientLaunchEligibilityRequest";
+
 import { AdminHeader } from "@/components/admin/AdminHeader";
 import Link from "next/link";
 
@@ -12,8 +16,15 @@ export default function AdminTopBar({
   unseenApplicationsCount: number;
 }) {
   async function logout() {
-    await fetch("/api/admin/auth/logout", { method: "POST" });
-    window.location.assign("/admin/login");
+    const finishAuthenticationTransition =
+      beginAnalyticsAuthenticationTransition();
+
+    try {
+      await fetch("/api/admin/auth/logout", { method: "POST" });
+      window.location.assign("/admin/login");
+    } finally {
+      finishAuthenticationTransition();
+    }
   }
 
   return (

@@ -1,6 +1,10 @@
 // C:\Users\Asiya\projects\dalra\app\brand\login\BrandLoginClient.tsx
 "use client";
 
+import {
+  beginAnalyticsAuthenticationTransition,
+} from "@/lib/analytics/clientLaunchEligibilityRequest";
+
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import AuthShell from "@/components/AuthShell";
@@ -19,6 +23,10 @@ export default function BrandLoginClient() {
     e.preventDefault();
     setBusy(true);
     setErr(null);
+
+    const finishAuthenticationTransition =
+      beginAnalyticsAuthenticationTransition();
+
     try {
       const r = await fetch("/api/brand/auth/login", {
         method: "POST",
@@ -33,6 +41,7 @@ export default function BrandLoginClient() {
       }
       window.location.assign(next);
     } finally {
+      finishAuthenticationTransition();
       setBusy(false);
     }
   }

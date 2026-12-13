@@ -45,6 +45,27 @@ vi.mock("@/lib/security/analyticsSessionCreationLimit", () => ({
 
 vi.mock("server-only", () => ({}));
 
+vi.mock("@/lib/analytics/internalAnalyticsTraffic", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/analytics/internalAnalyticsTraffic")
+  >();
+
+  return {
+    ...actual,
+    classifyInternalAnalyticsTraffic: vi.fn(
+      async () => "NOT_INTERNAL" as const,
+    ),
+  };
+});
+
+import {
+  classifyInternalAnalyticsTraffic,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+
+const internalTrafficMock = vi.mocked(
+  classifyInternalAnalyticsTraffic,
+);
+
 vi.mock("@/lib/launch/resolveLaunchAccess", () => ({
   resolveLaunchAccess: vi.fn(),
 }));
@@ -64,6 +85,8 @@ beforeEach(() => {
   vi.stubEnv("LAUNCH_MODE", "false");
   vi.stubEnv("EARLY_ACCESS_MODE", "false");
   phaseAccessMock.mockReset();
+  internalTrafficMock.mockReset();
+  internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
 });
 
 afterEach(() => {
@@ -153,6 +176,7 @@ describe("getOrCreateAnalyticsSession", () => {
   });
   beforeEach(() => {
     vi.resetAllMocks();
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
 
     getAuthenticatedShopperMock.mockResolvedValue(null);
 
@@ -393,6 +417,7 @@ it("reuses the existing session when PostgreSQL updates one row", async () => {
 describe("shared analytics session consent boundary", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
   });
 
   const deniedCases: Array<{
@@ -521,6 +546,7 @@ describe("shared analytics session consent boundary", () => {
 describe("shared session launch-phase enforcement", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
 
     getAuthenticatedShopperMock.mockResolvedValue(null);
 
@@ -749,5 +775,44 @@ describe("shared session launch-phase enforcement", () => {
     expect(result.isNew).toBe(true);
     expect(createMock).toHaveBeenCalledOnce();
     expect(phaseAccessMock).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("internal traffic session persistence boundary", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubEnv("LAUNCH_MODE", "false");
+    vi.stubEnv("EARLY_ACCESS_MODE", "false");
+  });
+
+  it.each([
+    "INTERNAL_ADMIN",
+    "INTERNAL_BRAND",
+    "INTERNAL_SYNTHETIC",
+    "UNRESOLVED",
+  ] as const)("blocks session creation and reuse for %s", async (classification) => {
+    internalTrafficMock.mockResolvedValue(classification);
+
+    await expect(
+      getOrCreateAnalyticsSession(makeRequest()),
+    ).rejects.toMatchObject({
+      code: "ANALYTICS_CONSENT_REQUIRED",
+    });
+
+    await expect(
+      getOrCreateAnalyticsSession(
+        makeRequest("existing-session"),
+      ),
+    ).rejects.toMatchObject({
+      code: "ANALYTICS_CONSENT_REQUIRED",
+    });
+
+    expect(findUniqueMock).not.toHaveBeenCalled();
+    expect(createMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(executeRawMock).not.toHaveBeenCalled();
+    expect(getAuthenticatedShopperMock).not.toHaveBeenCalled();
+    expect(checkAnalyticsSessionCreationLimitMock).not.toHaveBeenCalled();
   });
 });

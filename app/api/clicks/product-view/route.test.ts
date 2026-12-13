@@ -32,6 +32,27 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+vi.mock("server-only", () => ({}));
+
+vi.mock("@/lib/analytics/internalAnalyticsTraffic", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/analytics/internalAnalyticsTraffic")
+  >();
+
+  return {
+    ...actual,
+    classifyInternalAnalyticsTraffic: vi.fn(),
+  };
+});
+
+import {
+  classifyInternalAnalyticsTraffic,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+
+const internalTrafficMock = vi.mocked(
+  classifyInternalAnalyticsTraffic,
+);
+
 import { POST } from "./route";
 
 function makeRequest(
@@ -55,6 +76,7 @@ function makeRequest(
 describe("POST /api/clicks/product-view", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
 
     checkAnalyticsRateLimitMock.mockResolvedValue({
       status: "ALLOWED",
@@ -130,7 +152,7 @@ describe("POST /api/clicks/product-view", () => {
     expect(affiliateClickCreateMock).toHaveBeenCalledOnce();
   });
 
-  it("allows authenticated admins during EARLY_ACCESS", async () => {
+  it("suppresses authenticated admin analytics during EARLY_ACCESS", async () => {
     resolveLaunchAccessMock.mockResolvedValue({
       phase: "EARLY_ACCESS",
       allowed: true,
@@ -141,13 +163,22 @@ describe("POST /api/clicks/product-view", () => {
       },
     });
 
+    internalTrafficMock.mockResolvedValue("INTERNAL_ADMIN");
+
     const response = await POST(makeRequest());
 
     expect(response.status).toBe(200);
-    expect(affiliateClickCreateMock).toHaveBeenCalledOnce();
+    expect(await response.json()).toEqual({
+      ok: true,
+      skipped: true,
+    });
+
+    expect(affiliateClickCreateMock).not.toHaveBeenCalled();
+    expect(productFindUniqueMock).not.toHaveBeenCalled();
+    expect(checkAnalyticsRateLimitMock).not.toHaveBeenCalled();
   });
 
-  it("allows authorised brands during EARLY_ACCESS", async () => {
+  it("suppresses authenticated brand analytics during EARLY_ACCESS", async () => {
     resolveLaunchAccessMock.mockResolvedValue({
       phase: "EARLY_ACCESS",
       allowed: true,
@@ -158,10 +189,19 @@ describe("POST /api/clicks/product-view", () => {
       },
     });
 
+    internalTrafficMock.mockResolvedValue("INTERNAL_BRAND");
+
     const response = await POST(makeRequest());
 
     expect(response.status).toBe(200);
-    expect(affiliateClickCreateMock).toHaveBeenCalledOnce();
+    expect(await response.json()).toEqual({
+      ok: true,
+      skipped: true,
+    });
+
+    expect(affiliateClickCreateMock).not.toHaveBeenCalled();
+    expect(productFindUniqueMock).not.toHaveBeenCalled();
+    expect(checkAnalyticsRateLimitMock).not.toHaveBeenCalled();
   });
 
   it("returns 429 when the product-view rate limit is exceeded", async () => {
@@ -549,4 +589,47 @@ describe("POST /api/clicks/product-view", () => {
     );
   });
 
+});
+
+describe("commercial product-view internal traffic exclusion", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+
+    resolveLaunchAccessMock.mockResolvedValue({
+      phase: "PUBLIC",
+      allowed: true,
+    });
+  });
+
+  it.each([
+    "INTERNAL_ADMIN",
+    "INTERNAL_BRAND",
+    "INTERNAL_SYNTHETIC",
+    "UNRESOLVED",
+  ] as const)("suppresses PUBLIC commercial product views for %s", async (classification) => {
+    internalTrafficMock.mockResolvedValue(classification);
+
+    const request = makeRequest();
+    const jsonSpy = vi.spyOn(request, "json");
+
+    try {
+      const response = await POST(request);
+
+      expect(response.status).toBe(200);
+
+      expect(await response.json()).toEqual({
+        ok: true,
+        skipped: true,
+      });
+
+      expect(internalTrafficMock).toHaveBeenCalledWith(request);
+      expect(jsonSpy).not.toHaveBeenCalled();
+      expect(checkAnalyticsRateLimitMock).not.toHaveBeenCalled();
+      expect(productFindUniqueMock).not.toHaveBeenCalled();
+      expect(affiliateClickCreateMock).not.toHaveBeenCalled();
+      expect(response.headers.get("set-cookie")).toBeNull();
+    } finally {
+      jsonSpy.mockRestore();
+    }
+  });
 });

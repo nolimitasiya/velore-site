@@ -29,7 +29,10 @@ export async function createBrandSession(
   return token;
 }
 
-export async function getBrandSession(token: string) {
+export async function getBrandSession(
+  token: string,
+  options?: { refreshActivity?: boolean },
+) {
   if (!/^[a-f0-9]{64}$/.test(token)) {
     return null;
   }
@@ -64,7 +67,10 @@ export async function getBrandSession(token: string) {
     return null;
   }
 
-  if (session.lastSeenAt <= updateCutoff) {
+  if (
+    options?.refreshActivity !== false &&
+    session.lastSeenAt <= updateCutoff
+  ) {
     await prisma.brandAuthSession.updateMany({
       where: {
         id: session.id,

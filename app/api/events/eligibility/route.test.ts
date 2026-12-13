@@ -9,11 +9,33 @@ import {
 
 vi.mock("server-only", () => ({}));
 
+vi.mock("@/lib/analytics/internalAnalyticsTraffic", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/analytics/internalAnalyticsTraffic")
+  >();
+
+  return {
+    ...actual,
+    classifyInternalAnalyticsTraffic: vi.fn(
+      async () => "NOT_INTERNAL" as const,
+    ),
+  };
+});
+
+import {
+  classifyInternalAnalyticsTraffic,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+
+const internalTrafficMock = vi.mocked(
+  classifyInternalAnalyticsTraffic,
+);
+
 vi.mock("@/lib/launch/resolveLaunchAccess", () => ({
   resolveLaunchAccess: vi.fn(),
 }));
 
 import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
+import { NextRequest } from "next/server";
 import { GET, dynamic } from "./route";
 
 const accessMock = vi.mocked(resolveLaunchAccess);
@@ -30,7 +52,9 @@ function configureEarlyAccess() {
 }
 
 async function expectEligibility(eligible: boolean) {
-  const response = await GET();
+  const response = await GET(
+    new NextRequest("https://example.test/api/events/eligibility"),
+  );
 
   expect(response.status).toBe(200);
 
@@ -49,6 +73,8 @@ async function expectEligibility(eligible: boolean) {
 describe("GET /api/events/eligibility", () => {
   beforeEach(() => {
     accessMock.mockReset();
+    internalTrafficMock.mockReset();
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
 
     vi.stubEnv("LAUNCH_MODE", "true");
     vi.stubEnv("EARLY_ACCESS_MODE", "false");
@@ -120,8 +146,9 @@ describe("GET /api/events/eligibility", () => {
     expect(accessMock).toHaveBeenCalledOnce();
   });
 
-  it("allows an authorised EARLY_ACCESS administrator", async () => {
+  it("denies analytics eligibility for an EARLY_ACCESS administrator", async () => {
     configureEarlyAccess();
+    internalTrafficMock.mockResolvedValue("INTERNAL_ADMIN");
 
     accessMock.mockResolvedValue({
       phase: "EARLY_ACCESS",
@@ -132,13 +159,14 @@ describe("GET /api/events/eligibility", () => {
       },
     });
 
-    await expectEligibility(true);
+    await expectEligibility(false);
 
-    expect(accessMock).toHaveBeenCalledOnce();
+    expect(accessMock).not.toHaveBeenCalled();
   });
 
-  it("allows an authorised EARLY_ACCESS brand partner", async () => {
+  it("denies analytics eligibility for an EARLY_ACCESS brand partner", async () => {
     configureEarlyAccess();
+    internalTrafficMock.mockResolvedValue("INTERNAL_BRAND");
 
     accessMock.mockResolvedValue({
       phase: "EARLY_ACCESS",
@@ -149,9 +177,9 @@ describe("GET /api/events/eligibility", () => {
       },
     });
 
-    await expectEligibility(true);
+    await expectEligibility(false);
 
-    expect(accessMock).toHaveBeenCalledOnce();
+    expect(accessMock).not.toHaveBeenCalled();
   });
 
   it("denies an ineligible EARLY_ACCESS visitor", async () => {
@@ -237,5 +265,47 @@ describe("GET /api/events/eligibility", () => {
 
   it("explicitly disables static route rendering", () => {
     expect(dynamic).toBe("force-dynamic");
+  });
+});
+
+
+describe("internal traffic browser eligibility", () => {
+  beforeEach(() => {
+    internalTrafficMock.mockReset();
+    accessMock.mockReset();
+
+    vi.stubEnv("LAUNCH_MODE", "false");
+    vi.stubEnv("EARLY_ACCESS_MODE", "false");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    "INTERNAL_ADMIN",
+    "INTERNAL_BRAND",
+    "INTERNAL_SYNTHETIC",
+    "UNRESOLVED",
+  ] as const)("denies PUBLIC eligibility for %s", async (classification) => {
+    internalTrafficMock.mockResolvedValue(classification);
+
+    await expectEligibility(false);
+
+    expect(internalTrafficMock).toHaveBeenCalledOnce();
+    expect(accessMock).not.toHaveBeenCalled();
+  });
+
+  it("re-evaluates internal status on successive requests", async () => {
+    internalTrafficMock
+      .mockResolvedValueOnce("NOT_INTERNAL")
+      .mockResolvedValueOnce("INTERNAL_ADMIN")
+      .mockResolvedValueOnce("NOT_INTERNAL");
+
+    await expectEligibility(true);
+    await expectEligibility(false);
+    await expectEligibility(true);
+
+    expect(internalTrafficMock).toHaveBeenCalledTimes(3);
   });
 });

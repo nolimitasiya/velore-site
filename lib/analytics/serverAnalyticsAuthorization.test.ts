@@ -9,6 +9,27 @@ import {
 
 vi.mock("server-only", () => ({}));
 
+vi.mock("@/lib/analytics/internalAnalyticsTraffic", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/analytics/internalAnalyticsTraffic")
+  >();
+
+  return {
+    ...actual,
+    classifyInternalAnalyticsTraffic: vi.fn(
+      async () => "NOT_INTERNAL" as const,
+    ),
+  };
+});
+
+import {
+  classifyInternalAnalyticsTraffic,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+
+const internalTrafficMock = vi.mocked(
+  classifyInternalAnalyticsTraffic,
+);
+
 vi.mock("@/lib/launch/resolveLaunchAccess", () => ({
   resolveLaunchAccess: vi.fn(),
 }));
@@ -82,6 +103,8 @@ function resolvedAccess(
 describe("isServerOptionalAnalyticsAuthorized", () => {
   beforeEach(() => {
     resolveAccessMock.mockReset();
+    internalTrafficMock.mockReset();
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
     resolveAccessMock.mockResolvedValue(
       resolvedAccess(),
     );
@@ -150,8 +173,9 @@ describe("isServerOptionalAnalyticsAuthorized", () => {
     expect(resolveAccessMock).toHaveBeenCalledTimes(1);
   });
 
-  it("authorises a consented administrator during early access", async () => {
+  it("suppresses a consented administrator during early access", async () => {
     earlyAccess();
+    internalTrafficMock.mockResolvedValue("INTERNAL_ADMIN");
 
     resolveAccessMock.mockResolvedValue(
       resolvedAccess({
@@ -168,13 +192,14 @@ describe("isServerOptionalAnalyticsAuthorized", () => {
       await isServerOptionalAnalyticsAuthorized(
         requestWithCookie(acceptedCookie),
       ),
-    ).toBe(true);
+    ).toBe(false);
 
-    expect(resolveAccessMock).toHaveBeenCalledTimes(1);
+    expect(resolveAccessMock).not.toHaveBeenCalled();
   });
 
-  it("authorises a consented brand partner during early access", async () => {
+  it("suppresses a consented brand partner during early access", async () => {
     earlyAccess();
+    internalTrafficMock.mockResolvedValue("INTERNAL_BRAND");
 
     resolveAccessMock.mockResolvedValue(
       resolvedAccess({
@@ -191,9 +216,9 @@ describe("isServerOptionalAnalyticsAuthorized", () => {
       await isServerOptionalAnalyticsAuthorized(
         requestWithCookie(acceptedCookie),
       ),
-    ).toBe(true);
+    ).toBe(false);
 
-    expect(resolveAccessMock).toHaveBeenCalledTimes(1);
+    expect(resolveAccessMock).not.toHaveBeenCalled();
   });
 
   it("denies consented visitors without early-access eligibility", async () => {
@@ -350,5 +375,58 @@ describe("isServerOptionalAnalyticsAuthorized", () => {
     ).toBe(true);
 
     expect(resolveAccessMock).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("internal traffic server authorization", () => {
+  beforeEach(() => {
+    internalTrafficMock.mockReset();
+    resolveAccessMock.mockReset();
+    publicLaunch();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    "INTERNAL_ADMIN",
+    "INTERNAL_BRAND",
+    "INTERNAL_SYNTHETIC",
+    "UNRESOLVED",
+  ] as const)("denies PUBLIC analytics for %s", async (classification) => {
+    internalTrafficMock.mockResolvedValue(classification);
+
+    const request = requestWithCookie(acceptedCookie);
+
+    expect(
+      await isServerOptionalAnalyticsAuthorized(request),
+    ).toBe(false);
+
+    expect(internalTrafficMock).toHaveBeenCalledWith(request);
+    expect(resolveAccessMock).not.toHaveBeenCalled();
+  });
+
+  it("preserves consented non-internal PUBLIC analytics", async () => {
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
+
+    expect(
+      await isServerOptionalAnalyticsAuthorized(
+        requestWithCookie(acceptedCookie),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not grant analytics without consent", async () => {
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
+
+    expect(
+      await isServerOptionalAnalyticsAuthorized(
+        requestWithCookie(rejectedCookie),
+      ),
+    ).toBe(false);
+
+    expect(internalTrafficMock).not.toHaveBeenCalled();
   });
 });

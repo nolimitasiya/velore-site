@@ -26,6 +26,27 @@ vi.mock("@/lib/analytics/session", () => ({
 import { NextRequest } from "next/server";
 vi.mock("server-only", () => ({}));
 
+vi.mock("@/lib/analytics/internalAnalyticsTraffic", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/analytics/internalAnalyticsTraffic")
+  >();
+
+  return {
+    ...actual,
+    classifyInternalAnalyticsTraffic: vi.fn(
+      async () => "NOT_INTERNAL" as const,
+    ),
+  };
+});
+
+import {
+  classifyInternalAnalyticsTraffic,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+
+const internalTrafficMock = vi.mocked(
+  classifyInternalAnalyticsTraffic,
+);
+
 vi.mock("@/lib/launch/resolveLaunchAccess", () => ({
   resolveLaunchAccess: vi.fn(),
 }));
@@ -75,6 +96,7 @@ describe("POST /api/events/session", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
     vi.stubEnv("LAUNCH_MODE", "false");
     vi.stubEnv("EARLY_ACCESS_MODE", "false");
 
@@ -384,5 +406,46 @@ describe("POST /api/events/session", () => {
     expect(attachSessionCookieMock).not.toHaveBeenCalled();
     expect(attachAttributionCookieMock).not.toHaveBeenCalled();
     expect(response.headers.get("set-cookie")).toBeNull();
+  });
+});
+
+
+describe("internal traffic session endpoint", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+
+    vi.stubEnv("LAUNCH_MODE", "false");
+    vi.stubEnv("EARLY_ACCESS_MODE", "false");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    "INTERNAL_ADMIN",
+    "INTERNAL_BRAND",
+    "INTERNAL_SYNTHETIC",
+    "UNRESOLVED",
+  ] as const)("does not initialise analytics for %s", async (classification) => {
+    internalTrafficMock.mockResolvedValue(classification);
+
+    const request = makeRequest();
+    const jsonSpy = vi.spyOn(request, "json");
+
+    try {
+      const response = await POST(request);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: false });
+
+      expect(jsonSpy).not.toHaveBeenCalled();
+      expect(getSessionMock).not.toHaveBeenCalled();
+      expect(attachSessionCookieMock).not.toHaveBeenCalled();
+      expect(attachAttributionCookieMock).not.toHaveBeenCalled();
+      expect(response.headers.get("set-cookie")).toBeNull();
+    } finally {
+      jsonSpy.mockRestore();
+    }
   });
 });

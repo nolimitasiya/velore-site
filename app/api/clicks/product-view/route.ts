@@ -1,4 +1,8 @@
 import { hasServerAnalyticsConsent } from "@/lib/analytics/serverConsent";
+import {
+  classifyInternalAnalyticsTraffic,
+  shouldSuppressLiveAnalytics,
+} from "@/lib/analytics/internalAnalyticsTraffic";
 import { canUseOptionalAnalytics } from "@/lib/analytics/launchPhasePolicy";
 import { NextRequest, NextResponse } from "next/server";
 import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
@@ -58,6 +62,16 @@ export async function POST(req: NextRequest) {
 
 
   try {
+    const classification =
+      await classifyInternalAnalyticsTraffic(req);
+
+    if (shouldSuppressLiveAnalytics(classification)) {
+      return NextResponse.json({
+        ok: true,
+        skipped: true,
+      });
+    }
+
     const ua = req.headers.get("user-agent") ?? "";
     if (BOT_PATTERN.test(ua)) {
       return NextResponse.json({ ok: true, skipped: true });

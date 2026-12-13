@@ -4,7 +4,9 @@ import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession } from "@/lib/auth/adminDbSession";
 
-export async function requireAdminSession(): Promise<{
+export async function requireAdminSession(
+  options?: { refreshActivity?: boolean },
+): Promise<{
   adminId: string;
   admin: {
     id: string;
@@ -19,7 +21,9 @@ export async function requireAdminSession(): Promise<{
     throw new Error("UNAUTHENTICATED");
   }
 
-  const session = await getAdminSession(token);
+  const session = options === undefined
+    ? await getAdminSession(token)
+    : await getAdminSession(token, options);
 
   if (!session) {
     throw new Error("UNAUTHENTICATED");

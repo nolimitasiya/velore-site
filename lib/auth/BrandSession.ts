@@ -4,7 +4,9 @@ import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { getBrandSession } from "@/lib/auth/brandDbSession";
 
-export async function requireBrandSession(): Promise<{ userId: string }> {
+export async function requireBrandSession(
+  options?: { refreshActivity?: boolean },
+): Promise<{ userId: string }> {
   const jar = await cookies();
   const token = jar.get("brand_authed")?.value;
 
@@ -12,7 +14,9 @@ export async function requireBrandSession(): Promise<{ userId: string }> {
     throw new Error("UNAUTHENTICATED");
   }
 
-  const session = await getBrandSession(token);
+  const session = options === undefined
+    ? await getBrandSession(token)
+    : await getBrandSession(token, options);
 
   if (!session) {
     throw new Error("UNAUTHENTICATED");

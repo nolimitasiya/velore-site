@@ -12,7 +12,7 @@ const {
   analyticsEventCreateMock,
   getSessionMock,
   attachCookieMock,
-  isSyntheticInternalMock,
+
   resolveLaunchAccessMock,
 } = vi.hoisted(() => ({
   productFindUniqueMock: vi.fn(),
@@ -20,7 +20,7 @@ const {
   analyticsEventCreateMock: vi.fn(),
   getSessionMock: vi.fn(),
   attachCookieMock: vi.fn(),
-  isSyntheticInternalMock: vi.fn(),
+
   resolveLaunchAccessMock: vi.fn(),
 }));
 
@@ -38,20 +38,45 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-vi.mock("@/lib/analytics/session", () => ({
-  getOrCreateAnalyticsSession: getSessionMock,
-  attachAnalyticsSessionCookie: attachCookieMock,
-}));
+vi.mock("@/lib/analytics/session", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/analytics/session")
+  >();
 
-vi.mock("@/lib/platform-health/internalRequest", () => ({
-  isSyntheticInternalRequest: isSyntheticInternalMock,
-}));
+  return {
+    ...actual,
+    getOrCreateAnalyticsSession: getSessionMock,
+    attachAnalyticsSessionCookie: attachCookieMock,
+  };
+});
+
+vi.mock("server-only", () => ({}));
+
+vi.mock("@/lib/analytics/internalAnalyticsTraffic", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/analytics/internalAnalyticsTraffic")
+  >();
+
+  return {
+    ...actual,
+    classifyInternalAnalyticsTraffic: vi.fn(),
+  };
+});
+
+import {
+  classifyInternalAnalyticsTraffic,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+
+const internalTrafficMock = vi.mocked(
+  classifyInternalAnalyticsTraffic,
+);
 
 vi.mock("@/lib/launch/resolveLaunchAccess", () => ({
   resolveLaunchAccess: resolveLaunchAccessMock,
 }));
 
 import { NextRequest } from "next/server";
+import { AnalyticsConsentRequiredError } from "@/lib/analytics/session";
 import { POST } from "./route";
 
 function makeRequest() {
@@ -106,7 +131,7 @@ describe("POST /api/out/[id]", () => {
       shopperCurrencyCode: "GBP",
     });
 
-    isSyntheticInternalMock.mockReturnValue(false);
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
 
     affiliateClickCreateMock.mockResolvedValue({
       id: "click-1",
@@ -205,6 +230,61 @@ describe("POST /api/out/[id]", () => {
     expect(attachCookieMock).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    { phase: "PUBLIC", commercial: "false" },
+    { phase: "PUBLIC", commercial: "true" },
+    { phase: "EARLY_ACCESS", commercial: "false" },
+    { phase: "EARLY_ACCESS", commercial: "true" },
+  ] as const)(
+    "suppresses all analytics after session authorisation denial in $phase with commercial flag $commercial",
+    async ({ phase, commercial }) => {
+      try {
+        vi.stubEnv(
+          "CONSENT_INDEPENDENT_COMMERCIAL_CLICKS_ENABLED",
+          commercial,
+        );
+
+        resolveLaunchAccessMock.mockResolvedValue({
+          phase,
+          allowed: true,
+          identity: {
+            adminAuthenticated: false,
+            brandAuthenticated: false,
+            earlyAccessShopperEligible: phase === "EARLY_ACCESS",
+          },
+        });
+
+        internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
+
+        getSessionMock.mockRejectedValueOnce(
+          new AnalyticsConsentRequiredError(),
+        );
+
+        const request = makeRequest();
+        const response = await POST(request, ctx);
+
+        expect(response.status).toBe(200);
+
+        expect(await response.json()).toEqual({
+          destinationUrl:
+            "https://brand.example/product?ref=veilora",
+          brandName: "Example Brand",
+        });
+
+        expect(productFindUniqueMock).toHaveBeenCalledOnce();
+        expect(internalTrafficMock).toHaveBeenCalledWith(request);
+        expect(getSessionMock).toHaveBeenCalledOnce();
+
+        expect(affiliateClickCreateMock).not.toHaveBeenCalled();
+        expect(analyticsEventCreateMock).not.toHaveBeenCalled();
+        expect(attachCookieMock).not.toHaveBeenCalled();
+        expect(response.headers.get("set-cookie")).toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it("still returns the destination when session creation is rate-limited", async () => {
     const consoleSpy = vi
       .spyOn(console, "error")
@@ -299,7 +379,7 @@ describe("POST /api/out/[id]", () => {
   });
 
   it("skips analytics writes for synthetic internal requests", async () => {
-    isSyntheticInternalMock.mockReturnValue(true);
+    internalTrafficMock.mockResolvedValue("INTERNAL_SYNTHETIC");
 
     const response = await POST(makeRequest(), ctx);
 
@@ -563,7 +643,7 @@ describe("outbound analytics consent separation", () => {
       },
     });
 
-    isSyntheticInternalMock.mockReturnValue(false);
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
 
     productFindUniqueMock.mockResolvedValue(product);
 
@@ -777,7 +857,7 @@ describe("outbound analytics consent separation", () => {
       try {
         vi.stubEnv(commercialFlag, "true");
 
-        isSyntheticInternalMock.mockReturnValue(true);
+        internalTrafficMock.mockResolvedValue("INTERNAL_SYNTHETIC");
 
         await expectShoppingAvailable(await execute(cookie));
 
@@ -1025,3 +1105,158 @@ describe("outbound analytics consent separation", () => {
   });
 });
 
+
+
+describe("outbound internal traffic exclusion matrix", () => {
+  const commercialFlag =
+    "CONSENT_INDEPENDENT_COMMERCIAL_CLICKS_ENABLED";
+
+  const classifications = [
+    "INTERNAL_ADMIN",
+    "INTERNAL_BRAND",
+    "INTERNAL_SYNTHETIC",
+    "UNRESOLVED",
+  ] as const;
+
+  const consentStates = [
+    {
+      label: "accepted",
+      cookie: "vc_cookie_consent=accepted",
+    },
+    {
+      label: "rejected",
+      cookie: "vc_cookie_consent=rejected",
+    },
+    {
+      label: "missing",
+      cookie: null,
+    },
+  ] as const;
+
+  const cases = classifications.flatMap((classification) =>
+    consentStates.flatMap(({ label, cookie }) =>
+      ["false", "true"].map((flag) => ({
+        classification,
+        label,
+        cookie,
+        flag,
+      })),
+    ),
+  );
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+
+    resolveLaunchAccessMock.mockResolvedValue({
+      phase: "PUBLIC",
+      allowed: true,
+      identity: {
+        adminAuthenticated: false,
+        brandAuthenticated: false,
+        earlyAccessShopperEligible: false,
+      },
+    });
+
+    productFindUniqueMock.mockResolvedValue({
+      id: "product-1",
+      brandId: "brand-1",
+      sourceUrl: "https://brand.example/product",
+      affiliateUrl: "https://brand.example/product?ref=veilora",
+      brand: {
+        name: "Example Brand",
+        affiliateStatus: "ACTIVE",
+        affiliateBaseUrl: null,
+      },
+    });
+  });
+
+  it.each(cases)(
+    "suppresses $classification with $label consent and commercial flag $flag",
+    async ({ classification, cookie, flag }) => {
+      try {
+        vi.stubEnv(commercialFlag, flag);
+
+        internalTrafficMock.mockResolvedValue(classification);
+
+        const request = new NextRequest(
+          "https://example.com/api/out/product-1?src=PRODUCT",
+          {
+            method: "POST",
+            headers: {
+              "user-agent": "Mozilla/5.0",
+              "x-vc-outbound-analytics": "coordinated",
+              ...(cookie === null ? {} : { cookie }),
+            },
+          },
+        );
+
+        const response = await POST(request, ctx);
+
+        expect(response.status).toBe(200);
+
+        expect(await response.json()).toEqual({
+          destinationUrl:
+            "https://brand.example/product?ref=veilora",
+          brandName: "Example Brand",
+        });
+
+        expect(internalTrafficMock).toHaveBeenCalledWith(request);
+        expect(productFindUniqueMock).toHaveBeenCalledOnce();
+
+        expect(getSessionMock).not.toHaveBeenCalled();
+        expect(affiliateClickCreateMock).not.toHaveBeenCalled();
+        expect(analyticsEventCreateMock).not.toHaveBeenCalled();
+        expect(attachCookieMock).not.toHaveBeenCalled();
+        expect(response.headers.get("set-cookie")).toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it.each([
+    "INTERNAL_ADMIN",
+    "INTERNAL_BRAND",
+    "INTERNAL_SYNTHETIC",
+    "UNRESOLVED",
+  ] as const)(
+    "preserves uncoordinated shopping without recording for %s",
+    async (classification) => {
+      try {
+        vi.stubEnv(commercialFlag, "true");
+
+        internalTrafficMock.mockResolvedValue(classification);
+
+        const request = new NextRequest(
+          "https://example.com/api/out/product-1",
+          {
+            method: "POST",
+            headers: {
+              "user-agent": "Mozilla/5.0",
+              cookie: "vc_cookie_consent=accepted",
+            },
+          },
+        );
+
+        const response = await POST(request, ctx);
+
+        expect(response.status).toBe(200);
+
+        expect(await response.json()).toEqual({
+          destinationUrl:
+            "https://brand.example/product?ref=veilora",
+          brandName: "Example Brand",
+        });
+
+        expect(internalTrafficMock).toHaveBeenCalledWith(request);
+        expect(getSessionMock).not.toHaveBeenCalled();
+        expect(affiliateClickCreateMock).not.toHaveBeenCalled();
+        expect(analyticsEventCreateMock).not.toHaveBeenCalled();
+        expect(attachCookieMock).not.toHaveBeenCalled();
+        expect(response.headers.get("set-cookie")).toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+});

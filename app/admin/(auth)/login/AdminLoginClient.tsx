@@ -1,6 +1,10 @@
 // C:\Users\Asiya\projects\dalra\app\admin\(auth)\login\AdminLoginClient.tsx
 "use client";
 
+import {
+  beginAnalyticsAuthenticationTransition,
+} from "@/lib/analytics/clientLaunchEligibilityRequest";
+
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import AuthShell from "@/components/AuthShell";
@@ -18,6 +22,10 @@ export default function AdminLoginClient() {
     e.preventDefault();
     setBusy(true);
     setErr(null);
+
+    const finishAuthenticationTransition =
+      beginAnalyticsAuthenticationTransition();
+
     try {
       const r = await fetch("/api/admin/auth/login", {
         method: "POST",
@@ -33,6 +41,7 @@ export default function AdminLoginClient() {
     } catch (e: any) {
       setErr(e?.message ?? "Login failed");
     } finally {
+      finishAuthenticationTransition();
       setBusy(false);
     }
   }

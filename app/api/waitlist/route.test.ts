@@ -39,6 +39,25 @@ vi.mock("@/lib/analytics/session", () => ({
 
 vi.mock("server-only", () => ({}));
 
+vi.mock("@/lib/analytics/internalAnalyticsTraffic", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/analytics/internalAnalyticsTraffic")
+  >();
+
+  return {
+    ...actual,
+    classifyInternalAnalyticsTraffic: vi.fn(),
+  };
+});
+
+import {
+  classifyInternalAnalyticsTraffic,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+
+const internalTrafficMock = vi.mocked(
+  classifyInternalAnalyticsTraffic,
+);
+
 vi.mock("@/lib/launch/resolveLaunchAccess", () => ({
   resolveLaunchAccess: vi.fn(),
 }));
@@ -164,6 +183,7 @@ function makeRequest(
 describe("POST /api/waitlist acquisition consent", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
     vi.stubEnv("LAUNCH_MODE", "false");
     vi.stubEnv("EARLY_ACCESS_MODE", "false");
 
@@ -209,6 +229,28 @@ describe("POST /api/waitlist acquisition consent", () => {
 
     expect(response.headers.get("set-cookie")).toBeNull();
   }
+
+
+  it.each([
+    "INTERNAL_ADMIN",
+    "INTERNAL_BRAND",
+    "INTERNAL_SYNTHETIC",
+    "UNRESOLVED",
+  ] as const)(
+    "preserves registration without attribution for %s",
+    async (classification) => {
+      internalTrafficMock.mockResolvedValue(classification);
+
+      const request = makeRequest();
+
+      await expectRegistration(request, emptyAttribution);
+
+      expect(internalTrafficMock).toHaveBeenCalledWith(request);
+      expect(analyticsFindMock).not.toHaveBeenCalled();
+      expect(phaseAccessMock).not.toHaveBeenCalled();
+      expect(subscriberUpdateMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("records acquisition attribution with accepted consent", async () => {
     await expectRegistration(

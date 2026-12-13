@@ -5,8 +5,12 @@ import { prisma } from "@/lib/prisma";
 import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import { buildTrackedProductUrl } from "@/lib/affiliate/url";
 import {  AnalyticsEventType,  AnalyticsSourcePage,  ClickSourcePage,} from "@prisma/client";
-import { isSyntheticInternalRequest,} from "@/lib/platform-health/internalRequest";
 import {
+  classifyInternalAnalyticsTraffic,
+  shouldSuppressLiveAnalytics,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+import {
+  AnalyticsConsentRequiredError,
   attachAnalyticsSessionCookie,
   getOrCreateAnalyticsSession,
 } from "@/lib/analytics/session";
@@ -167,8 +171,11 @@ export async function POST(
 
   const { id } = await ctx.params;
 
-  const isSyntheticInternal =
-  isSyntheticInternalRequest(req);
+  const internalClassification =
+    await classifyInternalAnalyticsTraffic(req);
+
+  const suppressLiveAnalytics =
+    shouldSuppressLiveAnalytics(internalClassification);
 
   const userAgent = req.headers.get("user-agent") ?? "";
 
@@ -228,7 +235,7 @@ export async function POST(
 
   /*
    * Shopping functionality does not depend on analytics consent.
-   * Synthetic requests must never create commercial or behavioural records.
+   * Internal or unresolved traffic must never create commercial or behavioural records.
    */
   const analyticsPhaseAllowed = canUseOptionalAnalytics(
     access.phase,
@@ -236,7 +243,7 @@ export async function POST(
   );
 
   if (
-    isSyntheticInternal ||
+    suppressLiveAnalytics ||
     !analyticsPhaseAllowed ||
     req.headers.get("x-vc-outbound-analytics") !== "coordinated" ||
     !hasServerAnalyticsConsent(req)
@@ -246,7 +253,7 @@ export async function POST(
      * Enable only after privacy validation and explicit production approval.
      */
     if (
-      !isSyntheticInternal &&
+      !suppressLiveAnalytics &&
       analyticsPhaseAllowed &&
       process.env.CONSENT_INDEPENDENT_COMMERCIAL_CLICKS_ENABLED === "true"
     ) {
@@ -365,11 +372,11 @@ let analyticsShopperCurrencyCode:
   string | null = null;
 
 /*
- * Synthetic load-test traffic should
+ * Internal traffic should
  * exercise the real outbound flow without
  * creating analytics/session records.
  */
-if (!isSyntheticInternal) {
+if (!suppressLiveAnalytics) {
   try {
     const analyticsSession =
       await getOrCreateAnalyticsSession(req);
@@ -383,6 +390,15 @@ if (!isSyntheticInternal) {
     analyticsShopperCurrencyCode =
       analyticsSession.shopperCurrencyCode;
   } catch (error) {
+    // Explicit authorisation denial must never fall through
+    // to commercial or behavioural analytics recording.
+    if (error instanceof AnalyticsConsentRequiredError) {
+      return NextResponse.json({
+        destinationUrl,
+        brandName: product.brand.name,
+      });
+    }
+
     console.error(
       "Outbound analytics session initialization failed",
       error,

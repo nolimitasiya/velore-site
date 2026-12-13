@@ -1,4 +1,8 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import {
+  classifyInternalAnalyticsTraffic,
+  shouldSuppressLiveAnalytics,
+} from "@/lib/analytics/internalAnalyticsTraffic";
 import { resolveLaunchPhase } from "@/lib/launch/accessPolicy";
 import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import { canUseOptionalAnalytics } from "@/lib/analytics/launchPhasePolicy";
@@ -18,12 +22,12 @@ function eligibilityResponse(eligible: boolean) {
 }
 
 /**
- * Reports launch eligibility only.
+ * Reports launch and internal-traffic eligibility.
  *
  * Eligibility does not represent analytics consent and must never
  * be treated as authorisation to record analytics on the server.
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const phase = resolveLaunchPhase({
       LAUNCH_MODE: process.env.LAUNCH_MODE,
@@ -31,6 +35,14 @@ export async function GET() {
     });
 
     if (phase === "PRE_LAUNCH") {
+      return eligibilityResponse(false);
+    }
+
+    const classification = await classifyInternalAnalyticsTraffic(
+      request,
+    );
+
+    if (shouldSuppressLiveAnalytics(classification)) {
       return eligibilityResponse(false);
     }
 

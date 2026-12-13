@@ -20,6 +20,25 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("server-only", () => ({}));
 
+vi.mock("@/lib/analytics/internalAnalyticsTraffic", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/analytics/internalAnalyticsTraffic")
+  >();
+
+  return {
+    ...actual,
+    classifyInternalAnalyticsTraffic: vi.fn(),
+  };
+});
+
+import {
+  classifyInternalAnalyticsTraffic,
+} from "@/lib/analytics/internalAnalyticsTraffic";
+
+const internalTrafficMock = vi.mocked(
+  classifyInternalAnalyticsTraffic,
+);
+
 vi.mock("next/headers", () => ({
   headers: mocks.headers,
   cookies: mocks.cookies,
@@ -72,6 +91,7 @@ function makeRequest(
 
 beforeEach(() => {
   vi.resetAllMocks();
+  internalTrafficMock.mockResolvedValue("NOT_INTERNAL");
   vi.stubEnv("LAUNCH_MODE", "false");
   vi.stubEnv("EARLY_ACCESS_MODE", "false");
 
@@ -134,6 +154,26 @@ describe("diary read phase enforcement", () => {
     expect(mocks.transaction).not.toHaveBeenCalled();
     expect(response.headers.get("set-cookie")).toBeNull();
   }
+
+
+  it.each([
+    "INTERNAL_ADMIN",
+    "INTERNAL_BRAND",
+    "INTERNAL_SYNTHETIC",
+    "UNRESOLVED",
+  ] as const)(
+    "suppresses PUBLIC Diary read analytics for %s",
+    async (classification) => {
+      internalTrafficMock.mockResolvedValue(classification);
+
+      const request = makeRequest();
+
+      await expectBlocked(request);
+
+      expect(internalTrafficMock).toHaveBeenCalledWith(request);
+      expect(mocks.resolveLaunchAccess).not.toHaveBeenCalled();
+    },
+  );
 
   it("blocks PRE_LAUNCH despite accepted consent", async () => {
     vi.stubEnv("LAUNCH_MODE", "true");

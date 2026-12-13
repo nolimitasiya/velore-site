@@ -139,6 +139,92 @@ describe("adminDbSession", () => {
     );
   });
 
+
+  it("validates active sessions without refreshing stale activity when disabled", async () => {
+    mocks.findUnique.mockResolvedValue(
+      makeSession({ lastSeenAt: new Date("2026-10-10T11:54:00Z") }),
+    );
+    mocks.findFirst.mockResolvedValue({ id: "session-123" });
+
+    expect(
+      await getAdminSession(TOKEN, { refreshActivity: false }),
+    ).toEqual({
+      adminId: ADMIN_ID,
+    });
+
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.findFirst).toHaveBeenCalledOnce();
+
+    expect(mocks.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: "session-123",
+        revokedAt: null,
+        expiresAt: { gt: expect.any(Date) },
+        lastSeenAt: { gt: expect.any(Date) },
+      },
+      select: { id: true },
+    });
+  });
+
+  it.each([
+    {
+      label: "revoked",
+      overrides: { revokedAt: new Date("2026-10-10T11:00:00Z") },
+    },
+    {
+      label: "absolutely expired",
+      overrides: { expiresAt: new Date("2026-10-10T12:00:00Z") },
+    },
+    {
+      label: "idle expired",
+      overrides: { lastSeenAt: new Date("2026-10-10T11:30:00Z") },
+    },
+  ])("rejects $label sessions without refreshing activity", async ({ overrides }) => {
+    mocks.findUnique.mockResolvedValue(makeSession(overrides));
+
+    expect(
+      await getAdminSession(TOKEN, { refreshActivity: false }),
+    ).toBeNull();
+
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("preserves final validity checks in non-refreshing mode", async () => {
+    mocks.findUnique.mockResolvedValue(
+      makeSession({ lastSeenAt: new Date("2026-10-10T11:54:00Z") }),
+    );
+    mocks.findFirst.mockResolvedValue(null);
+
+    expect(
+      await getAdminSession(TOKEN, { refreshActivity: false }),
+    ).toBeNull();
+
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.findFirst).toHaveBeenCalledOnce();
+  });
+
+  it("rejects malformed tokens in non-refreshing mode", async () => {
+    expect(
+      await getAdminSession("invalid", { refreshActivity: false }),
+    ).toBeNull();
+
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("propagates database resolution errors in non-refreshing mode", async () => {
+    mocks.findUnique.mockRejectedValue(
+      new Error("Mock database unavailable"),
+    );
+
+    await expect(
+      getAdminSession(TOKEN, { refreshActivity: false }),
+    ).rejects.toThrow("Mock database unavailable");
+
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
   it("accepts an active session when another request updated activity first", async () => {
     mocks.findUnique.mockResolvedValue(
       makeSession({ lastSeenAt: new Date("2026-10-10T11:54:00Z") })
