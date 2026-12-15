@@ -1,3 +1,4 @@
+import { escapeEmailHtml, requireHttpsEmailUrl } from "../base/escapeEmailHtml";
 // C:\Users\Asiya\projects\dalra\lib\resend\templates\brand\contractSent.ts
 import { veiloraEmailTemplate } from "../base/veiloraBase";
 
@@ -8,6 +9,9 @@ function cap(name?: string | null) {
 
 export function brandContractSentEmail(params: { firstName?: string; contractUrl: string }) {
   const firstName = cap(params.firstName);
+  const contractUrl = escapeEmailHtml(
+    requireHttpsEmailUrl(params.contractUrl)
+  );
   const subject = "Your Veilora Club contract — Next step ✍🏽";
 
   const html = veiloraEmailTemplate({
@@ -16,24 +20,24 @@ export function brandContractSentEmail(params: { firstName?: string; contractUrl
     intro: firstName ? `Hi ${firstName},` : "Hi there,",
     bodyHtml: `
       <p style="margin:0 0 12px 0;">
-        Excited to move forward with <strong>Veilora Club</strong>.
+        Excited to move forward with Veilora Club.
         Please review and sign your contract using the link below:
       </p>
 
       <p style="margin:0 0 16px 0;">
-        <a href="${params.contractUrl}" target="_blank" rel="noreferrer"
-   style="display:inline-block;background:#6E2233;color:#ffffff;text-decoration:none;padding:14px 30px;border-radius:999px;font-size:15px;font-weight:600;">
+        <a href="${contractUrl}" target="_blank" rel="noreferrer"
+   style="display:inline-block;background:#6E2233;color:#ffffff;text-decoration:none;padding:15px 28px;border-radius:4px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:600;">
   Review & sign contract
 </a>
       </p>
 
-      <p style="margin:0 0 12px 0; color:#6b6b6b; font-size:13px;">
+      <p style="margin:0 0 12px 0;">
         If the button doesn’t work, copy and paste this link into your browser:
         <br/>
-        <span style="word-break:break-all;">${params.contractUrl}</span>
+        <span style="word-break:break-all;">${contractUrl}</span>
       </p>
 
-      <p style="margin:0; color:#6b6b6b; font-size:13px;">
+      <p style="margin:0 0 12px 0;">
         Once it’s signed, we’ll send your onboarding access straight away.
       </p>
     `,

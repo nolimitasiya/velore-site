@@ -244,12 +244,8 @@ export async function GET(req: Request) {
       error
     );
 
-    return new Response(
-      "Newsletter confirmation temporarily unavailable.",
-      {
-        status: 503,
-        headers: { "Cache-Control": "no-store" },
-      }
+    return NextResponse.redirect(
+      `${confirmPageUrl}?status=error`
     );
   }
 }

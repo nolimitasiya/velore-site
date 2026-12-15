@@ -8,14 +8,12 @@ export function waitlistWelcomeEmail(params: { name: string }) {
   const html = veiloraEmailTemplate({
     preheader: "Your Veilora Club waitlist registration is confirmed.",
     heading: "Welcome to Veilora Club",
-    intro: `Salam ${params.name.replace(/[&<>"']/g, (character) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-    } as Record<string, string>)[character])},`,
+    intro: `Salam ${params.name},`,
     bodyHtml: `
   <div style="text-align:center; max-width:520px; margin:0 auto;">
 
       <p>
-        Thank you for joining the <strong>Veilora Club</strong> waitlist, we’re so happy to have you here.
+        Thank you for joining the Veilora Club waitlist, we’re so happy to have you here.
       </p>
 
       <p>
@@ -36,13 +34,7 @@ export function waitlistWelcomeEmail(params: { name: string }) {
         We can’t wait to show you what we’re building.
       </p>
 
-     <p style="margin-top:24px;">
-  With love,
-</p>
 
-<p style="margin:4px 0 0 0; font-family:'Abril Fatface', Georgia, 'Times New Roman', serif; font-size:16px;">
-  Asiya <span style="font-family:inherit;">🤍</span>
-</p>
   </div>
 
 `,
@@ -52,4 +44,3 @@ export function waitlistWelcomeEmail(params: { name: string }) {
 
   return { subject, html };
 }
-

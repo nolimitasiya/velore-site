@@ -1,3 +1,4 @@
+import { escapeEmailHtml, requireHttpsEmailUrl } from "../base/escapeEmailHtml";
 import { veiloraEmailTemplate } from "../base/veiloraBase";
 
 function capitalizeFirstLetter(name?: string) {
@@ -22,16 +23,16 @@ const nameLine = formattedName ? `Hi ${formattedName},` : "Hi there,";
     intro: nameLine,
     bodyHtml: `
       <p style="margin:0 0 12px 0;">
-        Thank you again for applying to join Veilora Club${params.brandName ? ` with <strong>${params.brandName}</strong>` : ""}.
+        Thank you again for applying to join Veilora Club${params.brandName ? ` with <strong>${escapeEmailHtml(params.brandName)}</strong>` : ""}.
       </p>
 
       <p style="margin:0 0 12px 0;">
         We’d love to invite you to a short Zoom call to learn more about your brand.
       </p>
-<div style="color:#444444; max-width:420px; margin:18px auto; text-align:left;">
-  
+<div style="color:#33252A; max-width:420px; margin:18px auto; text-align:left;">
 
-  <div style="color:#444444; max-width:470px; margin:22px auto; text-align:left;">
+
+  <div style="color:#33252A; max-width:470px; margin:22px auto; text-align:left;">
 
   <p style="text-align:center; margin:0 0 18px 0;">
     <strong>During our conversation, we'll cover:</strong>
@@ -40,10 +41,10 @@ const nameLine = formattedName ? `Hi ${formattedName},` : "Hi there,";
   <ul style="
       margin:0;
       padding-left:22px;
-      font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Inter,Arial,sans-serif;
-      font-size:16px;
-      line-height:1.8;
-      color:#444444;
+      font-family:Arial,Helvetica,sans-serif;
+      font-size:15px;
+      line-height:1.65;
+      color:#33252A;
   ">
 
     <li style="margin-bottom:10px;">
@@ -69,7 +70,7 @@ const nameLine = formattedName ? `Hi ${formattedName},` : "Hi there,";
       </p>
     `,
     cta: params.schedulerUrl
-      ? { label: "Choose a time", href: params.schedulerUrl }
+      ? { label: "Choose a time", href: requireHttpsEmailUrl(params.schedulerUrl) }
       : null,
     footerNote:
   "If there's anything you'd like us to look at before, please don't hesitate to reply to this email.",

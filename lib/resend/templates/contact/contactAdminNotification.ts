@@ -1,3 +1,4 @@
+import { escapeEmailHtml } from "../base/escapeEmailHtml";
 import { veiloraEmailTemplate } from "../base/veiloraBase";
 
 export function contactAdminNotificationEmail(params: {
@@ -8,7 +9,7 @@ export function contactAdminNotificationEmail(params: {
 }) {
   const subject = "New message from Veilora Club";
 
-  const formattedMessage = params.message.replace(/\n/g, "<br />");
+  const formattedMessage = escapeEmailHtml(params.message).replace(/\r\n|\r|\n/g, "<br />");
 
   const html = veiloraEmailTemplate({
     preheader: "New contact enquiry received.",
@@ -22,12 +23,12 @@ export function contactAdminNotificationEmail(params: {
         </p>
 
         <p style="margin-top:16px;">
-          <strong>Name:</strong> ${params.name}
+          <strong>Name:</strong> ${escapeEmailHtml(params.name)}
         </p>
 
         <p>
           <strong>Email:</strong>
-          <a href="mailto:${params.email}">${params.email}</a>
+          <a href="mailto:${escapeEmailHtml(params.email)}">${escapeEmailHtml(params.email)}</a>
         </p>
 
         <div style="margin-top:24px;">
@@ -37,13 +38,7 @@ export function contactAdminNotificationEmail(params: {
           </p>
         </div>
 
-        <p style="margin-top:24px;">
-          With care,
-        </p>
 
-        <p style="margin:4px 0 0 0; font-family:'Abril Fatface', Georgia, serif;">
-          Veilora Club
-        </p>
 
       </div>
     `,

@@ -1,3 +1,4 @@
+import { escapeEmailHtml } from "../base/escapeEmailHtml";
 import { FROM_ONBOARDING } from "../../client";
 import { sendEmail } from "../../send";
 import { veiloraEmailTemplate } from "../base/veiloraBase";
@@ -25,7 +26,7 @@ export async function sendBrandInviteEmail(opts: {
         </p>
 
         <p>
-          We're delighted to invite ${opts.brandName} to join our growing community of modest fashion brands from around the world.
+          We're delighted to invite ${escapeEmailHtml(opts.brandName)} to join our growing community of modest fashion brands from around the world.
         </p>
 
         <p>
@@ -44,13 +45,7 @@ export async function sendBrandInviteEmail(opts: {
           We can't wait to welcome you.
         </p>
 
-        <p style="
-          margin:4px 0 0 0;
-          font-family:'Abril Fatface', Georgia, 'Times New Roman', serif;
-          font-size:16px;
-        ">
-          Asiya 🤍
-        </p>
+
 
       </div>
     `,

@@ -21,7 +21,7 @@ export function contactAutoReplyEmail(params: { name: string }) {
   <div style="text-align:center; max-width:520px; margin:0 auto;">
 
     <p>
-      Thank you for getting in touch with <strong>Veilora Club</strong>.
+      Thank you for getting in touch with Veilora Club.
     </p>
 
     <p>
@@ -36,15 +36,7 @@ export function contactAutoReplyEmail(params: { name: string }) {
       In the meantime, if your enquiry is urgent, simply reply to this email and we'll do our best to assist you.
     </p>
 
-    <p style="margin-top:24px;">
-      With love,
-    </p>
 
-    <p style="margin:4px 0 0 0;
-              font-family:'Abril Fatface', Georgia, 'Times New Roman', serif;
-              font-size:16px;">
-      Veilora Club 🤍
-    </p>
 
   </div>
 `,

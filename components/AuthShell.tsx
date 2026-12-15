@@ -1,5 +1,6 @@
 // C:\Users\Asiya\projects\dalra\components\AuthShell.tsx
 import Link from "next/link";
+import LegalFooter from "@/components/LegalFooter";
 
 export default function AuthShell({
   title,
@@ -77,9 +78,13 @@ export default function AuthShell({
       </div>
 
       {/* ── Footer ── */}
-      <div className="py-5 text-center text-[11px] tracking-[0.12em] text-[#7B2D3E]/40">
+      {variant === "admin" ? (
+        <div className="py-5 text-center text-[11px] tracking-[0.12em] text-[#7B2D3E]/40">
         © {new Date().getFullYear()} Veilora Club
       </div>
+      ) : (
+        <LegalFooter />
+      )}
     </div>
   );
 }

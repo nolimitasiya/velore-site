@@ -25,7 +25,15 @@ export function isClientOptionalAnalyticsAuthorized(): boolean {
   try {
     // Authentication handoff URLs can carry credentials; do not bootstrap
     // optional analytics on registration even for an eligible visitor.
-    if (/^\/account\/register\/?$/.test(window.location.pathname)) return false;
+    const pathname = window.location.pathname;
+
+    if (
+      /^\/account\/register\/?$/.test(pathname) ||
+      /^\/newsletter(?:\/|$)/.test(pathname) ||
+      /^\/waitlist\/unsubscribe\/?$/.test(pathname)
+    ) {
+      return false;
+    }
     return (
       hasClientLaunchAnalyticsEligibility() &&
       hasClientAnalyticsConsent()

@@ -24,6 +24,16 @@ export default function AnalyticsLaunchEligibilityController() {
   const pathname = usePathname();
 
   useLayoutEffect(() => {
+    // Subscription links can contain credentials. These pages
+    // do not require optional analytics eligibility checks.
+    if (
+      /^\/newsletter(?:\/|$)/.test(pathname ?? "") ||
+      /^\/waitlist\/unsubscribe\/?$/.test(pathname ?? "")
+    ) {
+      invalidateClientLaunchAnalyticsEligibility();
+      return;
+    }
+
     let disposed = false;
     let suspended = false;
     let refreshTimer: number | null = null;

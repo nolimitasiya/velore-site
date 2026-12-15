@@ -1,3 +1,4 @@
+import { veiloraEmailTemplate } from "@/lib/resend/templates/base/veiloraBase";
 type FeedbackTemplateInput = {
   type: "ISSUE" | "IDEA";
   id: string;
@@ -34,14 +35,13 @@ export function feedbackAdminEmail(
     ? `New issue reported — Veilora Club`
     : `New idea submitted — Veilora Club`;
 
-  const html = `
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#222;line-height:1.6;">
-      <h1 style="font-family:Georgia,serif;">Veilora Club</h1>
-
-      <h2>${label}</h2>
-
+  const html = veiloraEmailTemplate({
+    preheader: "A new Veilora Club feedback submission.",
+    heading: label,
+    alignment: "left",
+    signature: false,
+    bodyHtml: `
       <p>A new ${isIssue ? "issue" : "idea"} has been submitted.</p>
-
       <p><strong>Reference:</strong> ${escapeHtml(input.id)}</p>
 
       ${
@@ -52,7 +52,7 @@ export function feedbackAdminEmail(
 
       <p><strong>Message:</strong></p>
 
-      <div style="padding:16px;background:#f7f7f7;border-radius:8px;white-space:pre-wrap;">${escapeHtml(input.message)}</div>
+      <div style="padding:16px;background:#FAF8F4;border:1px solid #E8DDD4;white-space:pre-wrap;">${escapeHtml(input.message)}</div>
 
       <p><strong>Name:</strong> ${display(input.contactName)}</p>
       <p><strong>Email:</strong> ${display(input.contactEmail)}</p>
@@ -74,14 +74,11 @@ export function feedbackAdminEmail(
           ? `<p><strong>Page:</strong> ${display(input.pageUrl)}</p>`
           : ""
       }
-
-      <hr style="border:0;border-top:1px solid #ddd;margin:24px 0;" />
-
-      <p style="font-size:12px;color:#777;">
-        This notification was generated automatically by Veilora Club.
-      </p>
-    </div>
-  `;
+    `,
+    footer: {
+      preferenceNote: "This notification was generated automatically by Veilora Club.",
+    },
+  });
 
   return { subject, html };
 }
@@ -106,28 +103,18 @@ export function feedbackShopperEmail(
     ? "Thank you for letting us know about an issue. Our team will review your report."
     : "Thank you for sharing your idea with us. We appreciate you helping shape Veilora Club.";
 
-  const html = `
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#222;line-height:1.7;">
-      <h1 style="font-family:Georgia,serif;">Veilora Club</h1>
-
+  const html = veiloraEmailTemplate({
+    preheader: "Thank you for sharing your feedback with Veilora Club.",
+    heading: isIssue ? "We've received your report" : "Thank you for your idea",
+    alignment: "left",
+    bodyHtml: `
       <p>${greeting}</p>
-
       <p>${body}</p>
-
       <p><strong>Your reference:</strong> ${escapeHtml(input.id)}</p>
-
       <p>If we need any further information, we'll get in touch.</p>
-
-      <p>With appreciation,<br/>
-      <strong>The Veilora Club Team</strong></p>
-
-      <hr style="border:0;border-top:1px solid #ddd;margin:24px 0;" />
-
-      <p style="font-size:12px;color:#777;">
-        The home of global modest fashion.
-      </p>
-    </div>
-  `;
+    `,
+    footer: {},
+  });
 
   return { subject, html };
 }

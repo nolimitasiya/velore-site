@@ -28,7 +28,7 @@ export async function sendNewsletterWelcomeEmail(opts: {
       <div style="text-align:center; max-width:520px; margin:0 auto;">
 
         <p>
-          Thank you for subscribing to the <strong>Veilora Club</strong> newsletter.
+          Thank you for subscribing to the Veilora Club newsletter.
         </p>
 
         <p>
@@ -42,15 +42,7 @@ export async function sendNewsletterWelcomeEmail(opts: {
           alongside us from the very beginning.
         </p>
 
-        <p style="margin-top:24px;">
-          With love,
-        </p>
 
-        <p style="margin:4px 0 0 0;
-                  font-family:'Abril Fatface', Georgia, 'Times New Roman', serif;
-                  font-size:16px;">
-          Asiya 🤍
-        </p>
 
       </div>
     `,
@@ -60,13 +52,13 @@ export async function sendNewsletterWelcomeEmail(opts: {
       href: baseUrl,
     },
 
-    footerNote: `
-      You're receiving this email because you subscribed to the Veilora Club newsletter.
-      <br /><br />
-      <a href="${unsubscribeUrl}" style="color:#6E2233; text-decoration:none;">
-        Unsubscribe
-      </a>
-    `,
+    footer: {
+      preferenceNote: "You're receiving this email because you subscribed to the Veilora Club newsletter.",
+      unsubscribe: {
+        href: unsubscribeUrl,
+        label: "Unsubscribe",
+      },
+    },
   });
 
   return sendEmail({

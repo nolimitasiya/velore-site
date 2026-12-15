@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { isServerOptionalAnalyticsAuthorized } from "@/lib/analytics/serverAnalyticsAuthorization";
 import {  ANALYTICS_SESSION_COOKIE,} from "@/lib/analytics/session";
 import { Resend } from "resend";
+import { brandApplicationAdminNotificationEmail } from "@/lib/resend/templates/brand/applicationAdminNotification";
 import { sendBrandApplicationToKlaviyo } from "@/lib/klaviyo/brandApplication";
 
 export const runtime = "nodejs";
@@ -144,7 +145,7 @@ const created =
       socialMedia: data.socialMedia,
       notes: data.notes,
 
-      
+
       // ✅ Acquisition attribution
       analyticsSessionId: analyticsSession?.id ?? null,
       acquisitionSource: analyticsSession?.acquisitionSource ?? null,
@@ -155,9 +156,9 @@ const created =
       landingPath: analyticsSession?.landingPath ?? null,
       referrer: analyticsSession?.referrer ?? null,
     },
-    
+
   });
-  
+
 
 try {
   await sendBrandApplicationToKlaviyo({
@@ -202,7 +203,7 @@ landingPath:
 
 referrer:
   created.referrer,
-  
+
   });
 } catch (err) {
   console.error(
@@ -221,39 +222,30 @@ referrer:
 
       // 1) Notify you (only if BRAND_APPLY_NOTIFY_TO is set)
       if (to) {
-        const hostedDisplay =
-          created.platformHosted === "OTHER"
-            ? `OTHER — ${created.platformHostedOther ?? ""}`.trim()
-            : String(created.platformHosted ?? "-");
+        const notification = brandApplicationAdminNotificationEmail({
+          id: created.id,
+          firstName: created.firstName,
+          lastName: created.lastName,
+          email: created.email,
+          companyName: created.companyName,
+          platformHosted: created.platformHosted,
+          platformHostedOther: created.platformHostedOther,
+          city: created.city,
+          countryCode: created.countryCode,
+          phone: created.phone,
+          website: created.website,
+          socialMedia: created.socialMedia,
+          notes: created.notes,
+          status: String(created.status),
+          createdAt: created.createdAt,
+        });
 
         await resend.emails.send({
           from,
           to,
           replyTo,
-          subject: `New Brand Apply – ${created.companyName || `${created.firstName} ${created.lastName}`}`,
-          html: `
-            <div style="font-family:ui-sans-serif,system-ui; line-height:1.5">
-              <h2 style="margin:0 0 12px">New Brand Application</h2>
-
-              <p><strong>Company:</strong> ${escapeHtml(created.companyName ?? "-")}</p>
-              <p><strong>Hosted on:</strong> ${escapeHtml(hostedDisplay || "-")}</p>
-
-              <p><strong>Contact:</strong> ${escapeHtml(created.firstName)} ${escapeHtml(created.lastName)}</p>
-              <p><strong>Email:</strong> ${escapeHtml(created.email)}</p>
-
-              <p><strong>Location:</strong> ${escapeHtml(created.city ?? "-")}, ${escapeHtml(created.countryCode ?? "-")}</p>
-              <p><strong>Phone:</strong> ${escapeHtml(created.phone ?? "-")}</p>
-              <p><strong>Website:</strong> ${escapeHtml(created.website ?? "-")}</p>
-              <p><strong>Social media:</strong> ${escapeHtml(created.socialMedia ?? "-")}</p>
-
-              <p><strong>Notes:</strong><br/>${escapeHtml(created.notes ?? "-").replace(/\\n/g, "<br/>")}</p>
-
-              <hr style="margin:16px 0"/>
-              <p style="color:#666; font-size:12px">
-                Status: ${escapeHtml(String(created.status))} • Created: ${created.createdAt.toISOString()} • ID: ${created.id}
-              </p>
-            </div>
-          `,
+          subject: notification.subject,
+          html: notification.html,
         });
       }
 
@@ -274,13 +266,4 @@ referrer:
       { status: 400 }
     );
   }
-}
-
-function escapeHtml(s: string) {
-  return String(s ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
 }

@@ -1,9 +1,17 @@
 import { Suspense } from "react";
 import UnsubscribedClient from "./UnsubscribedClient";
+import SubscriptionPageLayout from "../SubscriptionPageLayout";
 
 export default function Page() {
   return (
-    <Suspense fallback={<div className="mx-auto max-w-lg px-6 py-14">Loading...</div>}>
+    <Suspense
+      fallback={
+        <SubscriptionPageLayout
+          title="Loading your preferences"
+          description="Please wait a moment."
+        />
+      }
+    >
       <UnsubscribedClient />
     </Suspense>
   );

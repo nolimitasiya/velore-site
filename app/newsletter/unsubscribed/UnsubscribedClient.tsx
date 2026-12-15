@@ -2,44 +2,58 @@
 
 import { useSearchParams, useRouter } from "next/navigation";
 
+import SubscriptionPageLayout, {
+  primaryButtonClass,
+} from "../SubscriptionPageLayout";
+
 export default function UnsubscribedClient() {
   const sp = useSearchParams();
   const router = useRouter();
-  const status = sp.get("status") || "ok";
+  const status = sp.get("status");
 
-  const title =
+  const copy =
     status === "ok"
-      ? "You're unsubscribed"
+      ? {
+          title: "You've been unsubscribed",
+          message:
+            "You will no longer receive the Veilora Club newsletter. Thank you for being part of our community. You're always welcome to subscribe again.",
+        }
       : status === "missing"
-      ? "Unsubscribe link is missing"
-      : status === "invalid"
-      ? "Unsubscribe link is invalid"
-      : "You're unsubscribed";
-
-  const message =
-    status === "ok"
-      ? "We’re sorry to see you go 💔. You won’t receive any more Veilora Club emails."
-      : status === "missing"
-      ? "This unsubscribe link is missing a token. Please use the link from the email."
-      : status === "invalid"
-      ? "This unsubscribe link is invalid or expired. Please use the link from the email."
-      : "We’re sorry to see you go.";
+        ? {
+            title: "Unsubscribe link is missing",
+            message:
+              "Please use the unsubscribe link from your Veilora Club newsletter email.",
+          }
+        : status === "invalid"
+          ? {
+              title: "Unsubscribe link is invalid",
+              message:
+                "This unsubscribe link is invalid or no longer available. Please use the link from your most recent newsletter email.",
+            }
+          : status === "already-unsubscribed"
+            ? {
+                title: "You're already unsubscribed",
+                message:
+                  "Your newsletter subscription is already inactive. No further action is required.",
+              }
+            : {
+                title: "Unable to confirm your request",
+                message:
+                  "We couldn't confirm the result of your unsubscribe request. Please use the original link from your email.",
+              };
 
   return (
-    <div className="mx-auto max-w-lg px-6 py-14">
-      <h1 className="text-2xl font-semibold">{title}</h1>
-      <p className="mt-2 text-sm text-zinc-600">{message}</p>
-
-      <div className="mt-6 flex gap-3">
-        <button
-          onClick={() => router.push("/")}
-          className="rounded-md bg-black px-4 py-2 text-white"
-        >
-          Back to home
-        </button>
-
-
-      </div>
-    </div>
+    <SubscriptionPageLayout
+      title={copy.title}
+      description={copy.message}
+    >
+      <button
+        type="button"
+        onClick={() => router.push("/")}
+        className={primaryButtonClass}
+      >
+        Back to home
+      </button>
+    </SubscriptionPageLayout>
   );
 }

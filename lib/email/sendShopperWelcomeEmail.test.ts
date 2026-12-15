@@ -225,7 +225,7 @@ describe("Shopper welcome email canonical URLs", () => {
 
     const email = getSentEmail();
 
-    expect(email.html).toContain(
+    expect(email.html.replace(/&#39;/g, "'")).toContain(
       "You're receiving this because you created a Veilora Club account"
     );
     expect(email.text).toContain(

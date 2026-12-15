@@ -13,7 +13,15 @@ describe("scoped waitlist withdrawal",()=>{
  afterEach(()=>vi.unstubAllEnvs());
  it("binds a token to both exact record and email with a dedicated secret",()=>{expect(parseWaitlistUnsubscribeToken(token)?.id).toBe(id);expect(token).not.toContain(email);expect(verifyWaitlistUnsubscribeToken(token,id,email,key)).toBe(true);expect(verifyWaitlistUnsubscribeToken(token,id,"other@example.invalid",key)).toBe(false);expect(verifyWaitlistUnsubscribeToken(token,id,email,"cd".repeat(32))).toBe(false);});
  it("GET displays confirmation without reading or changing the DB",async()=>{const r=await GET(new Request(url));expect(r.status).toBe(200);expect(await r.text()).toContain('method="post"');expect(db.findUnique).not.toHaveBeenCalled();expect(db.updateMany).not.toHaveBeenCalled();});
- it("GET is standalone, uncached, without referrer or scripts",async()=>{const r=await GET(new Request(url));expect(r.headers.get("Cache-Control")).toContain("no-store");expect(r.headers.get("Referrer-Policy")).toBe("no-referrer");expect(r.headers.get("Content-Security-Policy")).toContain("default-src 'none'");expect(await r.text()).not.toMatch(/<script|<img|google-analytics/);});
+ it("GET is standalone, uncached, without referrer or scripts",async()=>{const r=await GET(new Request(url));expect(r.headers.get("Cache-Control")).toContain("no-store");expect(r.headers.get("Referrer-Policy")).toBe("no-referrer");expect(r.headers.get("Content-Security-Policy")).toContain("default-src 'none'");const brandedPageHtml = await r.text();
+    expect(brandedPageHtml).not.toMatch(/<script|google-analytics|googletagmanager|<iframe|<object|<embed/i);
+    const brandingImages = Array.from(brandedPageHtml.matchAll(/<img\b[^>]*\bsrc="([^"]+)"[^>]*>/gi), (match) => match[1]);
+    expect(brandingImages).toEqual([]);
+    expect(brandedPageHtml).not.toMatch(/<img\b/i);
+    expect(brandedPageHtml).toContain('href="/privacy-policy"');
+    expect(brandedPageHtml).toContain('href="/cookie-policy"');
+    expect(brandedPageHtml).toContain('href="/terms"');
+    expect(brandedPageHtml).not.toMatch(/\son[a-z]+\s*=/i);});
  it("rejects malformed and duplicate URL tokens without DB access",async()=>{expect((await GET(new Request(url+"&token="+token))).status).toBe(400);expect((await GET(new Request("https://www.veiloraclub.com/waitlist/unsubscribe?token=bad"))).status).toBe(400);expect(db.findUnique).not.toHaveBeenCalled();});
  it("fails closed with missing or malformed secret",async()=>{vi.stubEnv("WAITLIST_UNSUBSCRIBE_SECRET","short");expect((await GET(new Request(url))).status).toBe(503);expect((await POST(post())).status).toBe(503);expect(db.findUnique).not.toHaveBeenCalled();});
  it("updates only the scoped waitlist marker",async()=>{expect((await POST(post())).status).toBe(200);expect(db.updateMany).toHaveBeenCalledWith({where:{id,email,marketingWithdrawnAt:null},data:{marketingWithdrawnAt:expect.any(Date)}});});

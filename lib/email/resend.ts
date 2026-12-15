@@ -1,3 +1,4 @@
+import { veiloraEmailTemplate } from "@/lib/resend/templates/base/veiloraBase";
 import "server-only";
 import { Resend } from "resend";
 
@@ -22,23 +23,20 @@ export async function sendBrandInviteEmail(opts: {
     timeStyle: "short",
   });
 
-  const html = `
-    <div style="font-family: Arial, sans-serif; line-height: 1.5;">
-      <h2 style="margin:0 0 12px;">Welcome to Veilora Club</h2>
-      <p>You’ve been invited to access the brand portal for <b>${opts.brandName}</b>.</p>
-      <p>
-        <a href="${opts.onboardingUrl}" style="display:inline-block;padding:10px 14px;background:#000;color:#fff;text-decoration:none;border-radius:8px;">
-          Complete onboarding
-        </a>
-      </p>
-      <p style="color:#555;font-size:12px;margin-top:14px;">
-        This link expires on <b>${expiresText}</b>.
-      </p>
-      <p style="color:#555;font-size:12px;">
-        If you weren’t expecting this email, you can ignore it.
-      </p>
-    </div>
-  `;
+  const html = veiloraEmailTemplate({
+    preheader: "Your invitation to the Veilora Club Brand Portal.",
+    heading: "Welcome to Veilora Club",
+    intro: `You've been invited to access the brand portal for ${opts.brandName}.`,
+    bodyHtml: `
+      <p>This link expires on ${expiresText}.</p>
+      <p>If you weren't expecting this email, you can ignore it.</p>
+    `,
+    cta: {
+      label: "Complete onboarding",
+      href: opts.onboardingUrl,
+    },
+    footer: {},
+  });
 
   await resend.emails.send({
     from,

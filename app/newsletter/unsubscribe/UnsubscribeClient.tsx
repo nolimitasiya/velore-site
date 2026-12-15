@@ -3,6 +3,11 @@
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState } from "react";
 
+import SubscriptionPageLayout, {
+  primaryButtonClass,
+  secondaryButtonClass,
+} from "../SubscriptionPageLayout";
+
 export default function UnsubscribeClient() {
   const sp = useSearchParams();
   const router = useRouter();
@@ -12,6 +17,8 @@ export default function UnsubscribeClient() {
   const [error, setError] = useState("");
 
   async function confirmUnsub() {
+    if (!token || loading) return;
+
     setError("");
     setLoading(true);
 
@@ -22,43 +29,78 @@ export default function UnsubscribeClient() {
         body: JSON.stringify({ token }),
       });
 
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j?.error || "Failed to unsubscribe");
+      await r.json().catch(() => ({}));
 
-      router.push("/newsletter/unsubscribed?status=ok");
+      if (!r.ok) {
+        if (r.status === 400 || r.status === 404) {
+          router.replace("/newsletter/unsubscribed?status=invalid");
+          return;
+        }
+
+        throw new Error("UNSUBSCRIBE_UNAVAILABLE");
+      }
+
+      router.replace("/newsletter/unsubscribed?status=ok");
       router.refresh();
-    } catch (e: any) {
-      setError(e?.message || "Something went wrong");
+    } catch {
+      setError(
+        "We couldn't complete your request. Please try again."
+      );
     } finally {
       setLoading(false);
     }
   }
 
-  return (
-    <div className="mx-auto max-w-lg px-6 py-14">
-      <h1 className="text-2xl font-semibold">Confirm unsubscribe</h1>
-      <p className="mt-2 text-sm text-zinc-600">
-        Are you sure you want to unsubscribe from Veilora Club emails?
-      </p>
-
-      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
-
-      <div className="mt-6 flex gap-3">
+  if (!token) {
+    return (
+      <SubscriptionPageLayout
+        title="Unsubscribe link is missing"
+        description="Please use the unsubscribe link from your Veilora Club newsletter email."
+      >
         <button
+          type="button"
+          className={primaryButtonClass}
+          onClick={() => router.push("/")}
+        >
+          Back home
+        </button>
+      </SubscriptionPageLayout>
+    );
+  }
+
+  return (
+    <SubscriptionPageLayout
+      title="Unsubscribe from the newsletter"
+      description="Confirm that you no longer wish to receive the Veilora Club newsletter. Essential account and security communications are not affected."
+    >
+      {error && (
+        <p
+          role="alert"
+          className="mb-6 text-sm leading-relaxed text-[#6E2233]"
+        >
+          {error}
+        </p>
+      )}
+
+      <div className="flex flex-wrap justify-center gap-3">
+        <button
+          type="button"
           onClick={confirmUnsub}
-          disabled={!token || loading}
-          className="rounded-md bg-black px-4 py-2 text-white disabled:opacity-50"
+          disabled={loading}
+          className={primaryButtonClass}
         >
           {loading ? "Unsubscribing..." : "Yes, unsubscribe"}
         </button>
 
         <button
+          type="button"
+          disabled={loading}
           onClick={() => router.push("/")}
-          className="rounded-md border px-4 py-2"
+          className={secondaryButtonClass}
         >
           Keep me subscribed
         </button>
       </div>
-    </div>
+    </SubscriptionPageLayout>
   );
 }

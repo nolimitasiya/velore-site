@@ -23,10 +23,6 @@ export function brandContractSignedEmail(params: { firstName?: string }) {
         Next step: we’ll send your onboarding access shortly so you can set up your brand profile
         and start adding products.
       </p>
-
-      <p style="margin:0; color:#6b6b6b; font-size:13px;">
-        If you have any questions, just reply to this email.
-      </p>
     `,
   });
 

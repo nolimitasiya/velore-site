@@ -9,7 +9,7 @@ export function brandRejectedEmail() {
     heading: "Thank you for your application",
     bodyHtml: `
       <p style="margin:0 0 12px 0;">
-        Thank you for taking the time to apply to <strong>Veilora Club</strong>.
+        Thank you for taking the time to apply to Veilora Club.
       </p>
 
       <p style="margin:0 0 12px 0;">

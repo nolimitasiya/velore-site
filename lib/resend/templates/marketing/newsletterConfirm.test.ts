@@ -151,7 +151,7 @@ describe("Newsletter confirmation canonical URLs", () => {
     await sendNewsletterConfirmEmail(options);
 
     expect(getSentEmail().html).toContain(
-      "Confirm subscription"
+      "Confirm my subscription"
     );
   });
 
@@ -159,15 +159,15 @@ describe("Newsletter confirmation canonical URLs", () => {
     await sendNewsletterConfirmEmail(options);
 
     expect(getSentEmail().html).toContain(
-      "If you didn’t request this"
+      "If you did not request this"
     );
   });
 
   it("preserves the unsubscribe link label", async () => {
     await sendNewsletterConfirmEmail(options);
 
-    expect(getSentEmail().html).toContain(
-      ">Unsubscribe</a>"
+    expect(getSentEmail().html).toMatch(
+      />\s*Unsubscribe\s*<\/a>/
     );
   });
 

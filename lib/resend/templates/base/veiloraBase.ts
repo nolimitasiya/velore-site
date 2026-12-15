@@ -1,7 +1,15 @@
-// lib/resend/templates/base/veiloraBase.ts
-// Shared Veilora Club email layout (Abril Fatface) — full-bleed (no card)
+import {
+  VEILORA_EMAIL_BRAND,
+  renderVeiloraEmailHeader,
+  renderVeiloraEmailFooter,
+  renderVeiloraTeamSignature,
+  type VeiloraEmailFooterOptions,
+} from "./veiloraBranding";
 
-export type VeiloraCta = { label: string; href: string } | null;
+export type VeiloraCta = {
+  label: string;
+  href: string;
+} | null;
 
 export type VeiloraEmailParams = {
   preheader: string;
@@ -10,11 +18,13 @@ export type VeiloraEmailParams = {
   bodyHtml: string;
   cta?: VeiloraCta;
   footerNote?: string;
+  footer?: VeiloraEmailFooterOptions;
+  signature?: boolean;
+  homepageUrl?: string;
+  alignment?: "center" | "left";
 };
 
-/* ---------------- helpers ---------------- */
-
-function escapeHtml(input: string) {
+function escapeHtml(input: string): string {
   return String(input)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -23,12 +33,6 @@ function escapeHtml(input: string) {
     .replaceAll("'", "&#39;");
 }
 
-function escapeAttr(input: string) {
-  return escapeHtml(input).replaceAll("`", "&#96;");
-}
-
-/* ---------------- template ---------------- */
-
 export function veiloraEmailTemplate({
   preheader,
   heading,
@@ -36,8 +40,21 @@ export function veiloraEmailTemplate({
   bodyHtml,
   cta = null,
   footerNote,
+  footer,
+  signature = true,
+  homepageUrl,
+  alignment = "center",
 }: VeiloraEmailParams): string {
-  const safePreheader = escapeHtml(preheader).slice(0, 140);
+  const brand = VEILORA_EMAIL_BRAND;
+
+  const safePreheader = escapeHtml(
+    preheader.slice(0, 140)
+  );
+
+  const legacyFooter = footerNote ??
+    (footer
+      ? ""
+      : "Need help? Reply to this email or contact us at onboarding@veiloraclub.com.");
 
   return `<!doctype html>
 <html lang="en">
@@ -45,127 +62,143 @@ export function veiloraEmailTemplate({
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="x-apple-disable-message-reformatting" />
-  <meta name="format-detection" content="telephone=no,address=no,email=no,date=no,url=no" />
+  <meta name="format-detection"
+    content="telephone=no,address=no,email=no,date=no,url=no" />
   <title>${escapeHtml(heading)}</title>
-
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Abril+Fatface&display=swap" rel="stylesheet">
-
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Abril+Fatface&display=swap');
-
+  <style>
     body {
       margin:0;
       padding:0;
-      background:#FCF9F7;
+      background:#FFFFFF;
+      -webkit-text-size-adjust:100%;
     }
 
-    .outer {
-      width:100%;
-      background:#FCF9F7;
-      padding:48px 0;
-    }
-
-    .inner {
-      width:100%;
-      max-width:640px;
-      margin:0 auto;
-      padding:32px 24px;
-      text-align:center;
-    }
-
-    .brand {
-      font-family:"Abril Fatface", Georgia, "Times New Roman", serif;
-      font-size:22px;
-      letter-spacing:2px;
-      color:#6E2233;
-    }
-
-    .divider {
-      width:80px;
-      height:1px;
-      background:#6E2233;
-      margin:24px auto 40px auto;
-    }
-
-    h1 {
-      font-family:"Abril Fatface", Georgia, "Times New Roman", serif;
-      font-size:42px;
-      margin:0 0 18px 0;
-      color:#111111;
-      font-weight:400;
-      line-height:1.2;
+    table {
+      border-collapse:collapse;
     }
 
     p {
-      font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,Arial,sans-serif;
-      font-size:16px;
-      line-height:1.65;
-      color:#444444;
-      margin:0 0 12px 0;
-    }
-
-    .muted {
-      font-size:13px;
-      color:#888888;
-      margin-top:28px;
-    }
-
-    .btn {
-      display:inline-block;
-      margin-top:18px;
-      margin-bottom:20px;
-      padding:14px 30px;
-      background:#6E2233;
-      color:#ffffff !important;
-      border-radius:999px;
-      font-weight:600;
+      font-family:Arial,Helvetica,sans-serif;
       font-size:15px;
-      text-decoration:none;
+      line-height:1.65;
+      margin:0 0 16px;
     }
 
-    @media (max-width:600px) {
-      .outer { padding:28px 0 !important; }
-      .inner { padding:24px 18px !important; }
-      h1 { font-size:32px !important; }
+    a {
+      color:#6E2233;
+    }
+
+    @media only screen and (max-width:600px) {
+      .vc-content {
+        padding:28px 20px 8px !important;
+      }
+
+      .vc-heading {
+        font-size:28px !important;
+      }
     }
   </style>
 </head>
 
-<body>
-  <!-- Preheader -->
-  <div style="display:none;max-height:0;overflow:hidden;">
+<body style="margin:0;padding:0;background:#FFFFFF;
+  font-family:${brand.bodyFont};color:${brand.text};">
+
+  <div style="display:none;max-height:0;overflow:hidden;
+    opacity:0;mso-hide:all;">
     ${safePreheader}
   </div>
 
-    <div class="outer">
-    <div class="inner">
+  <table role="presentation"
+    width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tr>
+      <td align="center" style="padding:24px 12px;">
 
-      <div class="brand">Veilora Club</div>
-      <div class="divider"></div>
+        <!--[if mso]>
+        <table role="presentation" width="600" align="center">
+          <tr><td>
+        <![endif]-->
 
-      <h1>${escapeHtml(heading)}</h1>
+        <table role="presentation"
+          width="100%" cellpadding="0" cellspacing="0" border="0"
+          style="width:100%;max-width:600px;background:#FFFFFF;">
 
-    ${intro ? `<p>${escapeHtml(intro)}</p>` : ""}
+          <tr>
+            <td>
+              ${renderVeiloraEmailHeader(homepageUrl)}
+            </td>
+          </tr>
 
-    ${bodyHtml}
+          <tr>
+            <td class="vc-content"
+              align="${alignment}"
+              style="padding:36px 28px 8px;
+                text-align:${alignment};
+                font-family:${brand.bodyFont};
+                font-size:15px;line-height:1.65;
+                color:${brand.text};">
 
+              <h1 class="vc-heading"
+                style="margin:0 0 24px;
+                  font-family:${brand.headingFont};
+                  font-size:34px;line-height:1.2;
+                  font-weight:400;color:${brand.colour};">
+                ${escapeHtml(heading)}
+              </h1>
 
-      ${
-        cta
-          ? `<a class="btn" href="${escapeAttr(cta.href)}">${escapeHtml(cta.label)}</a>`
-          : ""
-      }
+              ${intro ? `<p>${escapeHtml(intro)}</p>` : ""}
 
-      <p class="muted">
-  ${
-    footerNote ??
-    "Need help? Reply to this email or contact us at onboarding@veiloraclub.com."
-  }
-</p>
-    </div>
-  </div>
+              ${bodyHtml}
+
+              ${cta ? `
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;clear:both;"><tr><td align="center" style="text-align:center;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" style="padding:24px 0 0;"><table role="presentation"
+                  cellpadding="0" cellspacing="0" border="0"
+                  align="center"
+                  style="margin:0 auto;">
+                  <tr>
+                    <td bgcolor="${brand.colour}"
+                      style="background:${brand.colour};
+                        border-radius:4px;">
+                      <a href="${escapeHtml(cta.href)}"
+                        style="display:inline-block;
+                          padding:15px 28px;
+                          font-family:${brand.bodyFont};
+                          font-size:15px;font-weight:600;
+                          color:#FFFFFF;text-decoration:none;">
+                        ${escapeHtml(cta.label)}
+                      </a>
+                    </td>
+                  </tr>
+                </table></td></tr></table></td></tr></table>
+              ` : ""}
+
+              ${signature ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;clear:both;"><tr><td align="center" style="text-align:center;">${renderVeiloraTeamSignature()}</td></tr></table>` : ""}
+
+              ${legacyFooter ? `
+                <p align="center" style="text-align:center;margin:24px 0 0;font-size:12px;
+                  line-height:1.6;color:${brand.muted};">
+                  ${legacyFooter}
+                </p>
+              ` : ""}
+
+            </td>
+          </tr>
+
+          <tr>
+            <td>
+              ${renderVeiloraEmailFooter(footer, homepageUrl)}
+            </td>
+          </tr>
+
+        </table>
+
+        <!--[if mso]>
+          </td></tr>
+        </table>
+        <![endif]-->
+
+      </td>
+    </tr>
+  </table>
 </body>
 </html>`;
 }

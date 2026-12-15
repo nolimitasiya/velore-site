@@ -1,19 +1,20 @@
+import { veiloraEmailTemplate } from "../base/veiloraBase";
 import { FROM_MARKETING, REPLY_TO_MARKETING } from "../../client";
 import { sendEmail } from "../../send";
 
 export async function sendNewsletterUnsubscribedEmail(opts: { to: string }) {
-  const subject = "You’ve been unsubscribed";
+  const subject = "Your subscription preferences have been updated";
 
-  const html = `
-  <div style="font-family: ui-sans-serif, system-ui; line-height: 1.5;">
-    <h2 style="margin:0 0 12px;">You’re unsubscribed 💔</h2>
-    <p style="margin:0 0 16px;">
-      You’ve been removed from Veilora Club emails. We’re sorry to see you go.
-    </p>
-    <p style="margin:0; color:#666; font-size:12px;">
-      If this was a mistake, you can re-subscribe anytime on our website.
-    </p>
-  </div>`;
+  const html = veiloraEmailTemplate({
+    preheader: "Your newsletter subscription preferences have been updated.",
+    heading: "You've been unsubscribed",
+    bodyHtml: `
+      <p>We've updated your preferences and you will no longer receive the Veilora Club newsletter.</p>
+      <p>Thank you for being part of our community.</p>
+      <p>If you ever wish to rejoin us, you're always welcome.</p>
+    `,
+    footer: {},
+  });
 
   return sendEmail({
     from: FROM_MARKETING,

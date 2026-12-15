@@ -1,3 +1,4 @@
+import { veiloraEmailTemplate } from "../base/veiloraBase";
 import { FROM_MARKETING, REPLY_TO_MARKETING } from "../../client";
 import { getSiteBaseUrl } from "@/lib/config/siteUrl";
 import { sendEmail } from "../../send";
@@ -16,25 +17,26 @@ const unsubscribeUrl =
 
   const subject = "Confirm your subscription 💌";
 
-  const html = `
-  <div style="font-family: ui-sans-serif, system-ui; line-height: 1.5;">
-    <h2 style="margin:0 0 12px;">Confirm your email 💌</h2>
-    <p style="margin:0 0 16px;">
-      Click below to confirm your subscription to Veilora Club newsletters.
-    </p>
-
-    <p style="margin:0 0 18px;">
-      <a href="${confirmUrl}" style="display:inline-block; padding:10px 14px; border-radius:10px; text-decoration:none; background:#111; color:#fff;">
-        Confirm subscription
-      </a>
-    </p>
-
-    <p style="margin:0; color:#666; font-size:12px;">
-      If you didn’t request this, you can ignore this email.
-      <br />
-      <a href="${unsubscribeUrl}">Unsubscribe</a>
-    </p>
-  </div>`;
+  const html = veiloraEmailTemplate({
+    preheader: "Confirm your subscription to the Veilora Club newsletter.",
+    heading: "Confirm your subscription",
+    bodyHtml: `
+      <p>You're one step away from joining the Veilora Club community.</p>
+      <p>Confirm your email address to receive carefully curated modest fashion inspiration, emerging brands, exclusive collections and the latest from Veilora Club.</p>
+      <p style="font-size:13px;">If you did not request this subscription, you can safely ignore this email.</p>
+    `,
+    cta: {
+      label: "Confirm my subscription",
+      href: confirmUrl,
+    },
+    footer: {
+      preferenceNote: "You received this email because a newsletter subscription was requested.",
+      unsubscribe: {
+        href: unsubscribeUrl,
+        label: "Unsubscribe",
+      },
+    },
+  });
 
   return sendEmail({
     from: FROM_MARKETING,

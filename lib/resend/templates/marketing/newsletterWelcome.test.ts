@@ -21,6 +21,7 @@ vi.mock("../base/veiloraBase", () => ({
 }));
 
 import { sendNewsletterWelcomeEmail } from "./newsletterWelcome";
+import type { VeiloraEmailParams } from "../base/veiloraBase";
 
 const options = {
   to: "shopper@example.com",
@@ -35,7 +36,8 @@ type TemplateOptions = {
     label: string;
     href: string;
   };
-  footerNote: string;
+  footer?: { preferenceNote?: string; unsubscribe?: { href: string; label?: string } };
+  signature?: boolean;
 };
 
 function getTemplateOptions(): TemplateOptions {
@@ -57,7 +59,8 @@ function getSentEmail() {
 }
 
 describe("Newsletter welcome canonical URLs", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    const actualTemplate = await vi.importActual<typeof import("../base/veiloraBase")>("../base/veiloraBase");
     vi.clearAllMocks();
 
     vi.stubEnv("NODE_ENV", "production");
@@ -68,8 +71,7 @@ describe("Newsletter welcome canonical URLs", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "");
 
     mocks.veiloraEmailTemplate.mockImplementation(
-      (input: TemplateOptions) =>
-        `<html>${input.bodyHtml}${input.footerNote}<a href="${input.cta.href}">${input.cta.label}</a></html>`
+      (input: VeiloraEmailParams) => actualTemplate.veiloraEmailTemplate(input)
     );
 
     mocks.sendEmail.mockResolvedValue({
@@ -102,9 +104,7 @@ describe("Newsletter welcome canonical URLs", () => {
   it("uses the canonical unsubscribe URL", async () => {
     await sendNewsletterWelcomeEmail(options);
 
-    expect(getTemplateOptions().footerNote).toContain(
-      "https://www.veiloraclub.com/api/newsletter/unsubscribe?token=unsubscribe-token"
-    );
+    expect(getTemplateOptions().footer?.unsubscribe?.href).toContain("https://www.veiloraclub.com/api/newsletter/unsubscribe?token=unsubscribe-token");
   });
 
   it("encodes unsubscribe tokens safely", async () => {
@@ -113,25 +113,19 @@ describe("Newsletter welcome canonical URLs", () => {
       unsubscribeToken: "a&b=c+d /?",
     });
 
-    expect(getTemplateOptions().footerNote).toContain(
-      "token=a%26b%3Dc%2Bd%20%2F%3F"
-    );
+    expect(getTemplateOptions().footer?.unsubscribe?.href).toContain("token=a%26b%3Dc%2Bd%20%2F%3F");
   });
 
   it("preserves the unsubscribe link label", async () => {
     await sendNewsletterWelcomeEmail(options);
 
-    expect(getTemplateOptions().footerNote).toContain(
-      "Unsubscribe"
-    );
+    expect(getTemplateOptions().footer?.unsubscribe?.label).toContain("Unsubscribe");
   });
 
   it("preserves the subscription explanation", async () => {
     await sendNewsletterWelcomeEmail(options);
 
-    expect(getTemplateOptions().footerNote).toContain(
-      "because you subscribed to the Veilora Club newsletter"
-    );
+    expect(getTemplateOptions().footer?.preferenceNote).toContain("because you subscribed to the Veilora Club newsletter");
   });
 
   it("preserves the welcome subject", async () => {
@@ -193,12 +187,14 @@ describe("Newsletter welcome canonical URLs", () => {
     expect(body).toContain("styling ideas");
   });
 
-  it("preserves the founder sign-off", async () => {
+  it("uses the shared team signature instead of a founder sign-off", async () => {
     await sendNewsletterWelcomeEmail(options);
 
-    expect(getTemplateOptions().bodyHtml).toContain(
+    expect(getTemplateOptions().bodyHtml).not.toContain(
       "Asiya"
     );
+    expect(getTemplateOptions().signature).not.toBe(false);
+    expect(getSentEmail().html).toContain("The Veilora Club Team");
   });
 
   it("passes the rendered template to the email sender", async () => {
@@ -291,7 +287,7 @@ describe("Newsletter welcome canonical URLs", () => {
     expect(template.cta.href).toBe(
       "https://www.veiloraclub.com"
     );
-    expect(template.footerNote).not.toContain(
+    expect(template.footer?.unsubscribe?.href).not.toContain(
       "legacy.example.com"
     );
   });
