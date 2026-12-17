@@ -8,6 +8,8 @@ const {
   membershipCreateMock,
   sessionCreateMock,
   transactionMock,
+  queryRawMock,
+  transactionApplicationFindUniqueMock,
   applicationUpdateManyMock,
   applicationFindUniqueMock,
   syncBrandProfileMock,
@@ -20,6 +22,8 @@ const {
   membershipCreateMock: vi.fn(),
   sessionCreateMock: vi.fn(),
   transactionMock: vi.fn(),
+  queryRawMock: vi.fn(),
+  transactionApplicationFindUniqueMock: vi.fn(),
   applicationUpdateManyMock: vi.fn(),
   applicationFindUniqueMock: vi.fn(),
   syncBrandProfileMock: vi.fn(),
@@ -60,6 +64,62 @@ const validInvite = {
   applicationId: null as string | null,
 };
 
+const APPLICATION_ID = "application-001";
+
+function linkedInvitation(
+  overrides: Record<string, unknown> = {}
+) {
+  return {
+    ...validInvite,
+    applicationId: APPLICATION_ID,
+    createdAt: new Date(Date.now() - 60 * 60 * 1000),
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    brand: {
+      _count: {
+        memberships: 0,
+      },
+    },
+    ...overrides,
+  };
+}
+
+function eligibleApplication(
+  overrides: Record<string, unknown> = {}
+) {
+  return {
+    id: APPLICATION_ID,
+    status: "contract_signed",
+    email: validInvite.email,
+    brandInvites: [linkedInvitation()],
+    ...overrides,
+  };
+}
+
+function prepareLinkedInvitation() {
+  inviteFindUniqueMock.mockResolvedValue(
+    linkedInvitation()
+  );
+}
+
+function redeemLinkedInvitation() {
+  return POST(
+    makePostRequest({
+      token: VALID_TOKEN,
+      email: validInvite.email,
+      password: "SecurePassword123!",
+    })
+  );
+}
+
+function expectNoAccountCreation() {
+  expect(userCreateMock).not.toHaveBeenCalled();
+  expect(membershipCreateMock).not.toHaveBeenCalled();
+  expect(sessionCreateMock).not.toHaveBeenCalled();
+  expect(applicationUpdateManyMock).not.toHaveBeenCalled();
+  expect(syncBrandProfileMock).not.toHaveBeenCalled();
+  expect(sendLifecycleEventMock).not.toHaveBeenCalled();
+}
+
 const createdUser = {
   id: "00000000-0000-0000-0000-000000000002",
   email: "brand@example.com",
@@ -84,7 +144,15 @@ function makeGetRequest(token = VALID_TOKEN) {
 
 describe("brand onboarding API", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+
+    queryRawMock.mockResolvedValue([
+      { id: APPLICATION_ID },
+    ]);
+
+    transactionApplicationFindUniqueMock.mockResolvedValue(
+      eligibleApplication()
+    );
 
     inviteFindUniqueMock.mockResolvedValue({
       ...validInvite,
@@ -100,6 +168,7 @@ describe("brand onboarding API", () => {
 
 transactionMock.mockImplementation(async (callback) =>
    callback({
+    $queryRaw: queryRawMock,
     brandInvite: {
       updateMany: inviteUpdateManyMock,
     },
@@ -113,6 +182,7 @@ transactionMock.mockImplementation(async (callback) =>
       create: sessionCreateMock,
     },
     brandApplication: {
+      findUnique: transactionApplicationFindUniqueMock,
       updateMany: applicationUpdateManyMock,
     },
   }),
@@ -574,5 +644,442 @@ it("does not validate a revoked invitation through GET", async () => {
   expect(userCreateMock).not.toHaveBeenCalled();
   expect(membershipCreateMock).not.toHaveBeenCalled();
   expect(sessionCreateMock).not.toHaveBeenCalled();
+});
+
+
+it("locks the application before claiming its invitation", async () => {
+  prepareLinkedInvitation();
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(200);
+
+  const [sqlParts, applicationId] =
+    queryRawMock.mock.calls[0];
+
+  expect(Array.from(sqlParts).join("?"))
+    .toContain('FROM "BrandApplication"');
+
+  expect(Array.from(sqlParts).join("?"))
+    .toContain("FOR UPDATE");
+
+  expect(applicationId).toBe(APPLICATION_ID);
+
+  const order = [
+    queryRawMock.mock.invocationCallOrder[0],
+    transactionApplicationFindUniqueMock.mock.invocationCallOrder[0],
+    inviteUpdateManyMock.mock.invocationCallOrder[0],
+    userCreateMock.mock.invocationCallOrder[0],
+    membershipCreateMock.mock.invocationCallOrder[0],
+    sessionCreateMock.mock.invocationCallOrder[0],
+    applicationUpdateManyMock.mock.invocationCallOrder[0],
+  ];
+
+  for (let index = 1; index < order.length; index++) {
+    expect(order[index]).toBeGreaterThan(
+      order[index - 1]
+    );
+  }
+
+  expect(transactionMock).toHaveBeenCalledWith(
+    expect.any(Function),
+    {
+      isolationLevel: "ReadCommitted",
+      maxWait: 5000,
+      timeout: 10000,
+    }
+  );
+});
+
+it("rejects redemption when the application row cannot be locked", async () => {
+  prepareLinkedInvitation();
+
+  queryRawMock.mockResolvedValue([]);
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(409);
+
+  expect(
+    transactionApplicationFindUniqueMock
+  ).not.toHaveBeenCalled();
+
+  expect(inviteUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expectNoAccountCreation();
+
+  expect(response.headers.has("set-cookie"))
+    .toBe(false);
+});
+
+it("rejects redemption when the locked application cannot be retrieved", async () => {
+  prepareLinkedInvitation();
+
+  transactionApplicationFindUniqueMock.mockResolvedValue(
+    null
+  );
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(409);
+
+  expect(inviteUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expectNoAccountCreation();
+});
+
+it.each([
+  "new",
+  "contacted",
+  "invited",
+  "contract_sent",
+  "rejected",
+  "onboarded",
+])("rejects redemption for %s applications before account creation", async (status) => {
+  prepareLinkedInvitation();
+
+  transactionApplicationFindUniqueMock.mockResolvedValue(
+    eligibleApplication({ status })
+  );
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(409);
+
+  expect(inviteUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expectNoAccountCreation();
+
+  expect(response.headers.has("set-cookie"))
+    .toBe(false);
+});
+
+it("rejects redemption when the invitation no longer belongs to the application", async () => {
+  prepareLinkedInvitation();
+
+  transactionApplicationFindUniqueMock.mockResolvedValue(
+    eligibleApplication({
+      brandInvites: [],
+    })
+  );
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(409);
+
+  expect(inviteUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expectNoAccountCreation();
+});
+
+it("rejects an invitation invalidated before its transactional claim", async () => {
+  prepareLinkedInvitation();
+
+  transactionApplicationFindUniqueMock.mockResolvedValue(
+    eligibleApplication({
+      brandInvites: [
+        linkedInvitation({
+          usedAt: new Date(),
+        }),
+      ],
+    })
+  );
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(409);
+
+  expect(inviteUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expectNoAccountCreation();
+});
+
+it("rejects an invitation that expires before its transactional claim", async () => {
+  prepareLinkedInvitation();
+
+  transactionApplicationFindUniqueMock.mockResolvedValue(
+    eligibleApplication({
+      brandInvites: [
+        linkedInvitation({
+          expiresAt: new Date(Date.now() - 1000),
+        }),
+      ],
+    })
+  );
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(409);
+
+  expect(inviteUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expectNoAccountCreation();
+});
+
+it.each([
+  {
+    brandId: "00000000-0000-0000-0000-000000000099",
+  },
+  {
+    role: "editor",
+  },
+  {
+    email: "changed@example.invalid",
+  },
+])("rejects stale invitation identity %j", async (overrides) => {
+  prepareLinkedInvitation();
+
+  transactionApplicationFindUniqueMock.mockResolvedValue(
+    eligibleApplication({
+      brandInvites: [
+        linkedInvitation(overrides),
+      ],
+    })
+  );
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(409);
+
+  expect(inviteUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expectNoAccountCreation();
+
+  expect(response.headers.has("set-cookie"))
+    .toBe(false);
+});
+
+it("rejects redemption when the application email differs from its invitation", async () => {
+  prepareLinkedInvitation();
+
+  transactionApplicationFindUniqueMock.mockResolvedValue(
+    eligibleApplication({
+      email: "changed@example.invalid",
+    })
+  );
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(409);
+
+  expect(inviteUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expectNoAccountCreation();
+});
+
+it("rejects application-linked redemption when the brand already has memberships", async () => {
+  prepareLinkedInvitation();
+
+  transactionApplicationFindUniqueMock.mockResolvedValue(
+    eligibleApplication({
+      brandInvites: [
+        linkedInvitation({
+          brand: {
+            _count: {
+              memberships: 1,
+            },
+          },
+        }),
+      ],
+    })
+  );
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(409);
+
+  expect(inviteUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expectNoAccountCreation();
+});
+
+it("rejects redemption when multiple unused invitations exist", async () => {
+  prepareLinkedInvitation();
+
+  transactionApplicationFindUniqueMock.mockResolvedValue(
+    eligibleApplication({
+      brandInvites: [
+        linkedInvitation(),
+        linkedInvitation({
+          id: "conflicting-invitation",
+        }),
+      ],
+    })
+  );
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(409);
+
+  expect(inviteUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expectNoAccountCreation();
+});
+
+it("permits redemption of the current invitation after a previous invitation was invalidated", async () => {
+  prepareLinkedInvitation();
+
+  transactionApplicationFindUniqueMock.mockResolvedValue(
+    eligibleApplication({
+      brandInvites: [
+        linkedInvitation(),
+        linkedInvitation({
+          id: "previous-invitation",
+          usedAt: new Date(),
+        }),
+      ],
+    })
+  );
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(200);
+
+  expect(userCreateMock)
+    .toHaveBeenCalledTimes(1);
+
+  expect(membershipCreateMock)
+    .toHaveBeenCalledTimes(1);
+
+  expect(applicationUpdateManyMock)
+    .toHaveBeenCalledTimes(1);
+});
+
+it("includes the complete invitation identity in the atomic redemption claim", async () => {
+  prepareLinkedInvitation();
+
+  const response = await redeemLinkedInvitation();
+
+  expect(response.status).toBe(200);
+
+  expect(inviteUpdateManyMock).toHaveBeenCalledWith({
+    where: {
+      id: validInvite.id,
+      tokenHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      applicationId: APPLICATION_ID,
+      brandId: validInvite.brandId,
+      role: validInvite.role,
+      email: validInvite.email,
+      usedAt: null,
+      expiresAt: {
+        gt: expect.any(Date),
+      },
+    },
+    data: {
+      usedAt: expect.any(Date),
+    },
+  });
+});
+
+it("does not acquire an application lock for generic invitation redemption", async () => {
+  const response = await POST(
+    makePostRequest({
+      token: VALID_TOKEN,
+      password: "SecurePassword123!",
+    })
+  );
+
+  expect(response.status).toBe(200);
+
+  expect(queryRawMock)
+    .not.toHaveBeenCalled();
+
+  expect(transactionApplicationFindUniqueMock)
+    .not.toHaveBeenCalled();
+
+  expect(applicationUpdateManyMock)
+    .not.toHaveBeenCalled();
+
+  expect(userCreateMock)
+    .toHaveBeenCalledTimes(1);
+
+  expect(membershipCreateMock)
+    .toHaveBeenCalledTimes(1);
+});
+
+it("rejects GET and POST at the exact invitation expiration boundary", async () => {
+  const fixedTime = new Date(
+    "2026-12-17T12:00:00.000Z"
+  );
+
+  const nowSpy = vi.spyOn(Date, "now")
+    .mockReturnValue(fixedTime.getTime());
+
+  try {
+    inviteFindUniqueMock.mockResolvedValue({
+      ...validInvite,
+      expiresAt: fixedTime,
+      brand: {
+        name: "Example Fashion",
+      },
+    });
+
+    const getResponse = await GET(
+      makeGetRequest()
+    );
+
+    const postResponse = await POST(
+      makePostRequest({
+        token: VALID_TOKEN,
+        password: "SecurePassword123!",
+      })
+    );
+
+    expect(getResponse.status).toBe(400);
+    expect(postResponse.status).toBe(400);
+
+    expect(transactionMock)
+      .not.toHaveBeenCalled();
+
+    expectNoAccountCreation();
+  } finally {
+    nowSpy.mockRestore();
+  }
+});
+
+it("does not establish authentication or send lifecycle events when transaction completion fails", async () => {
+  prepareLinkedInvitation();
+
+  transactionMock.mockRejectedValueOnce(
+    new Error("SYNTHETIC_TRANSACTION_FAILURE")
+  );
+
+  const consoleSpy = vi.spyOn(
+    console,
+    "error"
+  ).mockImplementation(() => {});
+
+  try {
+    const response = await redeemLinkedInvitation();
+
+    expect(response.status).toBe(500);
+
+    expect(response.headers.has("set-cookie"))
+      .toBe(false);
+
+    expect(syncBrandProfileMock)
+      .not.toHaveBeenCalled();
+
+    expect(sendLifecycleEventMock)
+      .not.toHaveBeenCalled();
+
+    expect(consoleSpy).toHaveBeenCalledWith(
+      "[Brand onboarding] Transaction failed"
+    );
+
+    expect(consoleSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    consoleSpy.mockRestore();
+  }
 });
 });

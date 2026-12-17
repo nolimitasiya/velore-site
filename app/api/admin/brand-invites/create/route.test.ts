@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 
 const {
   requireAdminSessionMock,
@@ -62,7 +63,14 @@ const validBody = {
 
 describe("admin brand invitation creation", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+
+    vi.stubEnv("NODE_ENV", "production");
+
+    vi.stubEnv(
+      "NEXT_PUBLIC_SITE_URL",
+      "https://veiloraclub.com"
+    );
 
     requireAdminSessionMock.mockResolvedValue({ id: "admin-1" });
     brandFindUniqueMock.mockResolvedValue(null);
@@ -80,6 +88,11 @@ describe("admin brand invitation creation", () => {
     },
   })
 );
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   it("rejects unauthenticated requests", async () => {
@@ -129,18 +142,50 @@ describe("admin brand invitation creation", () => {
     const result = await response.json();
 
     expect(result.ok).toBe(true);
+    expect(result.inviteCreated).toBe(true);
+    expect(result.inviteId).toBe("invite-1");
     expect(result.eventAccepted).toBe(true);
 
-    // The raw token must not be stored as the database token hash.
-    const rawToken = new URL(result.onboardingUrl).searchParams.get("token");
+    const url = new URL(result.onboardingUrl);
+
+    expect(url.origin).toBe("https://veiloraclub.com");
+    expect(url.pathname).toBe("/brand/onboarding");
+
+    const rawToken = url.searchParams.get("token");
+
     expect(rawToken).toMatch(/^[a-f0-9]{64}$/);
-    expect(inviteCreateMock.mock.calls[0][0].data.tokenHash).not.toBe(rawToken);
+
+    const storedData =
+      inviteCreateMock.mock.calls[0][0].data;
+
+    expect(storedData.tokenHash).toBe(
+      createHash("sha256")
+        .update(rawToken!)
+        .digest("hex")
+    );
+
+    expect(JSON.stringify(storedData))
+      .not.toContain(rawToken!);
+
+    expect(storedData).not.toHaveProperty(
+      "applicationId"
+    );
   });
 
   it("reports a Klaviyo failure without claiming delivery", async () => {
-    sendKlaviyoMock.mockRejectedValue(new Error("Simulated Klaviyo failure"));
+    const privateError = "SYNTHETIC_PRIVATE_PROVIDER_ERROR";
 
-    const response = await POST(makeRequest(validBody));
+    const consoleSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+
+    sendKlaviyoMock.mockRejectedValue(
+      new Error(privateError)
+    );
+
+    const response = await POST(
+      makeRequest(validBody)
+    );
 
     expect(response.status).toBe(502);
 
@@ -149,16 +194,80 @@ describe("admin brand invitation creation", () => {
     expect(result.ok).toBe(false);
     expect(result.inviteCreated).toBe(true);
     expect(result.inviteId).toBe("invite-1");
+    expect(result.eventAccepted).toBe(false);
+
+    expect(result.error).toContain(
+      "acceptance could not be confirmed"
+    );
+
+    const url = new URL(result.onboardingUrl);
+
+    expect(url.origin).toBe("https://veiloraclub.com");
+    expect(url.pathname).toBe("/brand/onboarding");
+
+    const rawToken = url.searchParams.get("token");
+
+    expect(rawToken).toMatch(/^[a-f0-9]{64}$/);
+
+    expect(
+      inviteCreateMock.mock.calls[0][0].data.tokenHash
+    ).toBe(
+      createHash("sha256")
+        .update(rawToken!)
+        .digest("hex")
+    );
+
+    expect(brandCreateMock).toHaveBeenCalledTimes(1);
+    expect(inviteCreateMock).toHaveBeenCalledTimes(1);
+
+    expect(JSON.stringify(result))
+      .not.toContain(privateError);
+
+    expect(consoleSpy).toHaveBeenCalledWith(
+      "[admin-brand-invite-create] Invitation event submission not confirmed"
+    );
+
+    expect(consoleSpy).toHaveBeenCalledTimes(1);
+
+    expect(
+      JSON.stringify(consoleSpy.mock.calls)
+    ).not.toContain(rawToken!);
   });
 
   it("does not expose internal database errors", async () => {
-    brandCreateMock.mockRejectedValue(new Error("PRIVATE_DATABASE_DETAILS"));
+    const consoleSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
 
-    const response = await POST(makeRequest(validBody));
+    brandCreateMock.mockRejectedValue(
+      new Error("PRIVATE_DATABASE_DETAILS")
+    );
+
+    const response = await POST(
+      makeRequest(validBody)
+    );
+
     const result = await response.json();
 
     expect(response.status).toBe(500);
-    expect(result.error).not.toContain("PRIVATE_DATABASE_DETAILS");
+
+    expect(result.error).not.toContain(
+      "PRIVATE_DATABASE_DETAILS"
+    );
+
+    expect(result).not.toHaveProperty(
+      "onboardingUrl"
+    );
+
+    expect(inviteCreateMock).not.toHaveBeenCalled();
+
+    expect(sendKlaviyoMock).not.toHaveBeenCalled();
+
+    expect(consoleSpy).toHaveBeenCalledWith(
+      "[admin-brand-invite-create] Invitation creation failed"
+    );
+
+    expect(consoleSpy).toHaveBeenCalledTimes(1);
   });
   it("rejects an existing brand slug without creating an invitation", async () => {
   brandFindUniqueMock.mockResolvedValue({ id: brand.id });
@@ -210,4 +319,155 @@ it("does not send an invitation when the transaction fails", async () => {
     "SIMULATED_INVITATION_INSERT_FAILURE"
   );
 });
+
+
+  it.each([
+    "",
+    "http://veiloraclub.com",
+    "https://localhost",
+    "invalid-url",
+  ])("rejects invalid production URL %s before mutation", async (url) => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", url);
+
+    const response = await POST(
+      makeRequest(validBody)
+    );
+
+    const result = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(result.ok).toBe(false);
+
+    expect(result.error).toContain(
+      "onboarding URL is not configured correctly"
+    );
+
+    expect(result).not.toHaveProperty(
+      "onboardingUrl"
+    );
+
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(brandFindUniqueMock).not.toHaveBeenCalled();
+    expect(brandCreateMock).not.toHaveBeenCalled();
+    expect(inviteCreateMock).not.toHaveBeenCalled();
+    expect(sendKlaviyoMock).not.toHaveBeenCalled();
+  });
+
+  it("creates an invitation valid for seven days", async () => {
+    const sevenDays = 7 * 24 * 60 * 60 * 1000;
+
+    const before = Date.now();
+
+    const response = await POST(
+      makeRequest(validBody)
+    );
+
+    const after = Date.now();
+
+    expect(response.status).toBe(200);
+
+    const result = await response.json();
+
+    const expiration =
+      inviteCreateMock.mock.calls[0][0].data.expiresAt;
+
+    expect(expiration.getTime())
+      .toBeGreaterThanOrEqual(before + sevenDays);
+
+    expect(expiration.getTime())
+      .toBeLessThanOrEqual(after + sevenDays);
+
+    expect(result.expiresAt)
+      .toBe(expiration.toISOString());
+
+    expect(sendKlaviyoMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expiresAt: expiration,
+        onboardingUrl: result.onboardingUrl,
+      })
+    );
+  });
+
+  it("does not submit an invitation event if the transaction fails before commit", async () => {
+    transactionMock.mockImplementationOnce(
+      async (callback) => {
+        await callback({
+          brand: {
+            findUnique: brandFindUniqueMock,
+            create: brandCreateMock,
+          },
+          brandInvite: {
+            create: inviteCreateMock,
+          },
+        });
+
+        throw new Error(
+          "SYNTHETIC_COMMIT_FAILURE"
+        );
+      }
+    );
+
+    const response = await POST(
+      makeRequest(validBody)
+    );
+
+    const result = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(result.ok).toBe(false);
+
+    expect(brandCreateMock).toHaveBeenCalledTimes(1);
+    expect(inviteCreateMock).toHaveBeenCalledTimes(1);
+
+    expect(sendKlaviyoMock).not.toHaveBeenCalled();
+
+    expect(result).not.toHaveProperty(
+      "onboardingUrl"
+    );
+
+    expect(JSON.stringify(result))
+      .not.toContain("SYNTHETIC_COMMIT_FAILURE");
+  });
+
+  it("submits the provider event only after the transaction completes", async () => {
+    let transactionCompleted = false;
+
+    transactionMock.mockImplementationOnce(
+      async (callback) => {
+        const result = await callback({
+          brand: {
+            findUnique: brandFindUniqueMock,
+            create: brandCreateMock,
+          },
+          brandInvite: {
+            create: inviteCreateMock,
+          },
+        });
+
+        expect(sendKlaviyoMock)
+          .not.toHaveBeenCalled();
+
+        transactionCompleted = true;
+
+        return result;
+      }
+    );
+
+    sendKlaviyoMock.mockImplementationOnce(
+      async () => {
+        expect(transactionCompleted).toBe(true);
+      }
+    );
+
+    const response = await POST(
+      makeRequest(validBody)
+    );
+
+    expect(response.status).toBe(200);
+
+    expect(transactionCompleted).toBe(true);
+
+    expect(sendKlaviyoMock)
+      .toHaveBeenCalledTimes(1);
+  });
 });

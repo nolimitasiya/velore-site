@@ -368,10 +368,18 @@ describe("Newsletter confirmation route canonical URL safety", () => {
 
     const response = await GET(request("confirm-token"));
 
-    expect(response.status).toBe(503);
-    expect(await response.text()).toBe(
-      "Newsletter confirmation temporarily unavailable."
+    expect(response.status).toBe(307);
+
+    const location = response.headers.get("location");
+    expect(location).not.toBeNull();
+
+    const destination = new URL(location!);
+    expect(destination.origin).toBe(
+      new URL(process.env.NEXT_PUBLIC_SITE_URL!).origin
     );
+    expect(destination.pathname).toBe("/newsletter/confirm");
+    expect(destination.search).toBe("?status=error");
+    expect(destination.hash).toBe("");
 
     expect(mocks.sendNewsletterWelcomeEmail).not.toHaveBeenCalled();
   });

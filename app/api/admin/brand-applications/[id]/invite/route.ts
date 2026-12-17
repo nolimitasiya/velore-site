@@ -3,9 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { requireAdminSession } from "@/lib/auth/AdminSession";
 import { regionFromCountry } from "@/lib/geo";
 import crypto from "crypto";
-import { Role } from "@prisma/client";
+import { Prisma, Role } from "@prisma/client";
 import {syncBrandProfileToKlaviyo,} from "@/lib/klaviyo/brandLifecycle";
 import { sendBrandInvitationToKlaviyo } from "@/lib/klaviyo/brandInvitations";
+import { getBrandOnboardingUrl } from "@/lib/brandInvites/onboardingUrl";
 
 function sha256(s: string) {
   return crypto.createHash("sha256").update(s).digest("hex");
@@ -78,6 +79,16 @@ export async function POST(
 
   const email = app.email.trim().toLowerCase();
 
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "The application email address requires review.",
+      },
+      { status: 400 }
+    );
+  }
+
   const contactName = [app.firstName, app.lastName]
   .map((x) => String(x ?? "").trim())
   .filter(Boolean)
@@ -103,6 +114,20 @@ const contactPhone = String(app.phone ?? "").trim() || null;
   const rawToken = crypto.randomBytes(32).toString("hex");
   const tokenHash = sha256(rawToken);
 
+  let onboardingUrl: string;
+
+  try {
+    onboardingUrl = getBrandOnboardingUrl(rawToken);
+  } catch {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Brand onboarding URL is not configured correctly.",
+      },
+      { status: 500 }
+    );
+  }
+
   const expiresAt = new Date(
     Date.now() + 1000 * 60 * 60 * 24 * 7
   );
@@ -111,14 +136,58 @@ const contactPhone = String(app.phone ?? "").trim() || null;
 
   try {
     result = await prisma.$transaction(async (tx) => {
-      // Verify that the application is still eligible.
+      // Serialise initial invitation creation for this application.
+      // The row lock is held until the transaction commits or rolls back.
+      const lockedApplications = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id"
+        FROM "BrandApplication"
+        WHERE "id" = ${app.id}
+        FOR UPDATE
+      `;
+
+      if (lockedApplications.length !== 1) {
+        throw new Error("APPLICATION_NOT_ELIGIBLE");
+      }
+
       const currentApplication = await tx.brandApplication.findUnique({
         where: { id: app.id },
-        select: { status: true },
+        select: {
+          status: true,
+          email: true,
+          companyName: true,
+          website: true,
+        },
       });
 
       if (currentApplication?.status !== "contract_signed") {
         throw new Error("APPLICATION_NOT_ELIGIBLE");
+      }
+
+      const currentBrandName =
+        String(currentApplication.companyName ?? "").trim() ||
+        guessBrandNameFromWebsite(currentApplication.website);
+
+      if (
+        currentApplication.email.trim().toLowerCase() !== email ||
+        currentBrandName !== brandName
+      ) {
+        throw new Error("APPLICATION_DETAILS_CHANGED");
+      }
+
+      // Initial creation is permitted only when there is no
+      // application-linked invitation history.
+      // Expired invitations must use renewal, not brand creation.
+      const existingInvitation = await tx.brandInvite.findFirst({
+        where: {
+          applicationId: app.id,
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      if (existingInvitation) {
+        throw new Error("APPLICATION_INVITATION_EXISTS");
       }
 
       // Never attach an owner invitation to an existing brand
@@ -167,8 +236,42 @@ const contactPhone = String(app.phone ?? "").trim() || null;
       });
 
       return { brand, invite };
+    }, {
+      isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+      maxWait: 5000,
+      timeout: 10000,
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === "APPLICATION_INVITATION_EXISTS"
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "An onboarding invitation already exists for this application. Manage or renew the existing invitation instead.",
+          code: "APPLICATION_INVITATION_EXISTS",
+        },
+        { status: 409 }
+      );
+    }
+
+    if (
+      error instanceof Error &&
+      error.message === "APPLICATION_DETAILS_CHANGED"
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "The application details changed during invitation creation. Refresh and review the application before continuing.",
+          code: "APPLICATION_DETAILS_CHANGED",
+        },
+        { status: 409 }
+      );
+    }
+
     if (
       error instanceof Error &&
       error.message === "APPLICATION_NOT_ELIGIBLE"
@@ -205,8 +308,7 @@ const contactPhone = String(app.phone ?? "").trim() || null;
 
   const { brand, invite } = result;
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
-  const onboardingUrl = `${siteUrl}/brand/onboarding?token=${rawToken}`;
+  let eventAccepted = false;
 
   if (sendEmail) {
   try {
@@ -218,14 +320,10 @@ const contactPhone = String(app.phone ?? "").trim() || null;
       expiresAt,
     });
 
-    console.log(
-      "[brand-app invite] Klaviyo invitation event accepted"
-    );
+    eventAccepted = true;
+    console.log("[brand-app invite] Klaviyo invitation event accepted");
   } catch (error) {
-    console.error(
-      "[brand-app invite] Klaviyo invitation event failed",
-      error
-    );
+    console.error("[brand-app invite] Klaviyo invitation event failed");
   }
 }
 
@@ -261,8 +359,27 @@ const contactPhone = String(app.phone ?? "").trim() || null;
   );
 }
 
+  if (sendEmail && !eventAccepted) {
+    return NextResponse.json(
+      {
+        ok: false,
+        inviteCreated: true,
+        inviteId: invite.id,
+        eventAccepted: false,
+        error: "Invitation was created, but Klaviyo did not accept the invitation event.",
+        onboardingUrl,
+        brand,
+        expiresAt,
+      },
+      { status: 502 }
+    );
+  }
+
   return NextResponse.json({
     ok: true,
+    inviteCreated: true,
+    inviteId: invite.id,
+    eventAccepted,
     onboardingUrl,
     brand,
     expiresAt,

@@ -4,6 +4,7 @@ import StatusSelect from "./StatusSelect";
 import ApplicationNotesButton from "./ApplicationNotesButton";
 import { requireAdminSession } from "@/lib/auth/AdminSession";
 import ApplicationsTable from "./ApplicationsTable";
+import { resolveApplicationInvitationState } from "@/lib/brandInvites/applicationInvitationState";
 import AddBrandButton from "./AddBrandButton";
 
 
@@ -385,8 +386,48 @@ export default async function Page({
     internalNotes: {
       orderBy: { createdAt: "desc" },
     },
+    brandInvites: {
+      select: {
+        id: true,
+        brandId: true,
+        email: true,
+        role: true,
+        expiresAt: true,
+        usedAt: true,
+        createdAt: true,
+        brand: {
+          select: {
+            _count: {
+              select: {
+                memberships: true,
+              },
+            },
+          },
+        },
+      },
+    },
   },
 });
+
+
+  const invitationResolutionTime = new Date();
+
+  const applicationItems = items.map(({ brandInvites, ...application }) => {
+    const invitationState = resolveApplicationInvitationState({
+      applicationStatus: application.status,
+      applicationEmail: application.email,
+      now: invitationResolutionTime,
+      invitations: brandInvites.map(({ brand, ...invite }) => ({
+        ...invite,
+        hasMemberships: brand._count.memberships > 0,
+      })),
+    });
+
+    return {
+      ...application,
+      invitationState,
+    };
+  });
 
   const qs = (
     next: Partial<{ status: string; range: string; from: string; to: string }>
@@ -657,7 +698,7 @@ export default async function Page({
           </div>
         </SectionCard>
 
-        <SectionCard className="overflow-hidden">
+        <SectionCard className="min-w-0 max-w-full overflow-hidden">
           <div className="border-b border-black/5 px-6 py-5 sm:px-8">
             <SectionIntro
               eyebrow="Applications"
@@ -666,7 +707,7 @@ export default async function Page({
             />
           </div>
 
-          <ApplicationsTable items={items} />
+          <ApplicationsTable items={applicationItems} />
 
 
         </SectionCard>

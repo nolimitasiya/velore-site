@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
+import { resolveApplicationInvitationState } from "@/lib/brandInvites/applicationInvitationState";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { createBrandSession } from "@/lib/auth/brandDbSession";
@@ -53,7 +55,7 @@ export async function GET(req: Request) {
     );
   }
 
-  if (invite.expiresAt.getTime() < Date.now()) {
+  if (invite.expiresAt.getTime() <= Date.now()) {
     return NextResponse.json(
       { ok: false, error: "Invite expired" },
       { status: 400 },
@@ -164,11 +166,114 @@ const tokenHash = sha256(token);
 
   try {
     sessionToken = await prisma.$transaction(async (tx) => {
+      if (invite.applicationId) {
+        // Application-linked creation, replacement and redemption
+        // must acquire the application lock before invitation mutation.
+        const lockedApplications = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"
+          FROM "BrandApplication"
+          WHERE "id" = ${invite.applicationId}
+          FOR UPDATE
+        `;
+
+        if (lockedApplications.length !== 1) {
+          throw new Error(
+            "APPLICATION_NOT_ELIGIBLE_FOR_ONBOARDING"
+          );
+        }
+
+        const application = await tx.brandApplication.findUnique({
+          where: {
+            id: invite.applicationId,
+          },
+          select: {
+            status: true,
+            email: true,
+            brandInvites: {
+              select: {
+                id: true,
+                brandId: true,
+                email: true,
+                role: true,
+                expiresAt: true,
+                usedAt: true,
+                createdAt: true,
+                brand: {
+                  select: {
+                    _count: {
+                      select: {
+                        memberships: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        if (
+          !application ||
+          application.status !== "contract_signed"
+        ) {
+          throw new Error(
+            "APPLICATION_NOT_ELIGIBLE_FOR_ONBOARDING"
+          );
+        }
+
+        const currentInvitation =
+          application.brandInvites.find(
+            (candidate) => candidate.id === invite.id
+          );
+
+        if (
+          !currentInvitation ||
+          currentInvitation.usedAt ||
+          currentInvitation.expiresAt.getTime() <= Date.now()
+        ) {
+          throw new Error("INVITATION_ALREADY_CLAIMED");
+        }
+
+        if (
+          currentInvitation.brandId !== invite.brandId ||
+          currentInvitation.role !== invite.role ||
+          currentInvitation.email.trim().toLowerCase() !== invitedEmail
+        ) {
+          throw new Error(
+            "APPLICATION_NOT_ELIGIBLE_FOR_ONBOARDING"
+          );
+        }
+
+        const resolution = resolveApplicationInvitationState({
+          applicationStatus: application.status,
+          applicationEmail: application.email,
+          invitations: application.brandInvites.map(
+            ({ brand, ...record }) => ({
+              ...record,
+              hasMemberships: brand._count.memberships > 0,
+            })
+          ),
+        });
+
+        if (
+          resolution.state !== "PENDING" ||
+          resolution.inviteId !== invite.id
+        ) {
+          throw new Error(
+            "APPLICATION_NOT_ELIGIBLE_FOR_ONBOARDING"
+          );
+        }
+      }
+
       // Claim the invitation only if it is still unused and valid.
       const claimed = await tx.brandInvite.updateMany({
         where: {
           id: invite.id,
           tokenHash,
+          applicationId: invite.applicationId,
+          brandId: invite.brandId,
+          role: invite.role,
+          email: invite.email,
           usedAt: null,
           expiresAt: {
             gt: new Date(),
@@ -230,6 +335,10 @@ if (invite.applicationId) {
 }
 
 return token;
+    }, {
+      isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+      maxWait: 5000,
+      timeout: 10000,
     });
   } catch (error) {
     if (
@@ -277,7 +386,7 @@ return token;
       );
     }
 
-    console.error("[Brand onboarding] Transaction failed:", error);
+    console.error("[Brand onboarding] Transaction failed");
 
     return NextResponse.json(
       {

@@ -77,6 +77,21 @@ export async function POST(req: Request) {
 // Never attach an invitation to an existing brand based on its slug.
 const rawToken = crypto.randomBytes(32).toString("hex");
 const tokenHash = sha256(rawToken);
+
+let onboardingUrl: string;
+
+try {
+  onboardingUrl = getBrandOnboardingUrl(rawToken);
+} catch {
+  return NextResponse.json(
+    {
+      ok: false,
+      error: "Brand onboarding URL is not configured correctly.",
+    },
+    { status: 500 }
+  );
+}
+
 const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 7);
 
 let result: {
@@ -153,7 +168,6 @@ try {
 
 const { brand, invite } = result;
 
-const onboardingUrl = getBrandOnboardingUrl(rawToken);
 try {
   await sendBrandInvitationToKlaviyo({
     inviteId: invite.id,
@@ -163,15 +177,16 @@ try {
     expiresAt,
   });
 } catch (error) {
-  console.error("[admin-brand-invite-create] Klaviyo event failed", error);
+  console.error("[admin-brand-invite-create] Invitation event submission not confirmed");
 
   return NextResponse.json(
     {
       ok: false,
       inviteCreated: true,
       inviteId: invite.id,
+      eventAccepted: false,
       error:
-        "Invitation was created, but Klaviyo did not accept the invitation event.",
+        "Invitation was created, but Klaviyo event acceptance could not be confirmed.",
       onboardingUrl,
       expiresAt,
     },
@@ -181,6 +196,7 @@ try {
 
 return NextResponse.json({
   ok: true,
+  inviteCreated: true,
   inviteId: invite.id,
   brand,
   onboardingUrl,
@@ -188,7 +204,7 @@ return NextResponse.json({
   eventAccepted: true,
 });
     } catch (error) {
-    console.error("[admin-brand-invite-create] error:", error);
+    console.error("[admin-brand-invite-create] Invitation creation failed");
 
     return NextResponse.json(
       {

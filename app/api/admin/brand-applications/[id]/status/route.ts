@@ -1,6 +1,7 @@
 // C:\Users\Asiya\projects\dalra\app\api\admin\brand-applications\[id]\status\route.ts
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
 
 import {  syncBrandProfileToKlaviyo,  sendBrandLifecycleEventToKlaviyo,} from "@/lib/klaviyo/brandLifecycle";
 import { withAdminAuth } from "@/lib/auth/withAdminAuth";
@@ -117,28 +118,79 @@ if (prev === "onboarded") {
     if (nextContractSignedPath) data.contractSignedPath = nextContractSignedPath;
   }
 
-  const updated = await prisma.brandApplication.update({
-    where: { id },
-    data,
-    select: {
-      id: true,
-      status: true,
-      contractSentAt: true,
-      contractSignedAt: true,
-      contractSentPath: true,
-      contractSignedPath: true,
+  const transition = await prisma.$transaction(
+    async (tx) => {
+      // Compare-and-set protects against concurrent application
+      // status changes, including successful account redemption.
+      const changed = await tx.brandApplication.updateMany({
+        where: {
+          id,
+          status: {
+            equals: current.status,
+            not: "onboarded",
+          },
+        },
+        data,
+      });
+
+      if (changed.count !== 1) {
+        return null;
+      }
+
+      const application = await tx.brandApplication.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          status: true,
+          contractSentAt: true,
+          contractSignedAt: true,
+          contractSentPath: true,
+          contractSignedPath: true,
+        },
+      });
+
+      if (!application) {
+        throw new Error("APPLICATION_STATUS_RESULT_UNAVAILABLE");
+      }
+
+      // Record the activity inside the same transaction.
+      // Failure must roll back the application status change.
+      await tx.brandApplicationActivity.create({
+        data: {
+          applicationId: id,
+          type: "STATUS_CHANGED",
+          message: `Status changed from ${prev} to ${status}`,
+        },
+      });
+
+      return application;
     },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+      maxWait: 5000,
+      timeout: 10000,
+    }
+  ).catch((error: unknown) => {
+    console.error(
+      "[brand-app status] Application status transaction failed"
+    );
+
+    throw error;
   });
 
-  
+  if (!transition) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "APPLICATION_STATUS_CHANGED",
+        error:
+          "This application changed while your request was being processed. Refresh the application before changing its status.",
+      },
+      { status: 409 }
+    );
+  }
 
-await prisma.brandApplicationActivity.create({
-  data: {
-    applicationId: id,
-    type: "STATUS_CHANGED",
-    message: `Status changed from ${prev} to ${status}`,
-  },
-});
+  const updated = transition;
 
 try {
   await syncBrandProfileToKlaviyo({

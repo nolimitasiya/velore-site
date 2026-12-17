@@ -1,7 +1,7 @@
 // C:\Users\Asiya\projects\dalra\app\admin\brand-invites\BrandInvitesClient.tsx
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import countries from "world-countries";
 import citiesByCountry from "@/lib/cities-by-country.json";
 
@@ -73,6 +73,24 @@ function statusPill(status: "Active" | "Expired" | "Used/Revoked") {
 
 export default function AdminBrandInvitesPage() {
   const [busy, setBusy] = useState(false);
+  const submissionInProgress = useRef(false);
+  const outcomeUncertain = useRef(false);
+
+  const [invitationNotice, setInvitationNotice] =
+    useState<string | null>(null);
+
+  const [reviewRequired, setReviewRequired] =
+    useState(false);
+  const [initialInvitesLoaded, setInitialInvitesLoaded] =
+    useState(false);
+
+  const initialInvitesLoadedRef = useRef(false);
+
+  const initialInvitesPending =
+    !initialInvitesLoaded && !reviewRequired;
+
+  const invitationMutationsDisabled =
+    busy || reviewRequired || !initialInvitesLoaded;
   const [error, setError] = useState<string | null>(null);
 
   const [companyName, setCompanyName] = useState("");
@@ -113,11 +131,11 @@ export default function AdminBrandInvitesPage() {
     const now = Date.now();
 
     const active = invites.filter(
-      (row) => !row.usedAt && new Date(row.expiresAt).getTime() >= now
+      (row) => !row.usedAt && new Date(row.expiresAt).getTime() > now
     ).length;
 
     const expired = invites.filter(
-      (row) => !row.usedAt && new Date(row.expiresAt).getTime() < now
+      (row) => !row.usedAt && new Date(row.expiresAt).getTime() <= now
     ).length;
 
     const usedOrRevoked = invites.filter((row) => Boolean(row.usedAt)).length;
@@ -142,134 +160,278 @@ export default function AdminBrandInvitesPage() {
   }
 
   async function loadInvites() {
-    setError(null);
-    const r = await fetch("/api/admin/brand-invites/list");
+    try {
+      const response = await fetch(
+        "/api/admin/brand-invites/list",
+        { cache: "no-store" }
+      );
 
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      setError(j?.error ?? `Failed to load invites (${r.status})`);
-      return;
+      const result = await response.json();
+
+      if (
+        !response.ok ||
+        result?.ok !== true ||
+        !Array.isArray(result.invites)
+      ) {
+        throw new Error("INVITATION_LIST_UNAVAILABLE");
+      }
+
+      setInvites(result.invites);
+
+      initialInvitesLoadedRef.current = true;
+      setInitialInvitesLoaded(true);
+    } catch {
+      outcomeUncertain.current = true;
+      setReviewRequired(true);
+      setError(
+        "Unable to load existing invitations. Reload the page before creating or changing invitations."
+      );
+      throw new Error("INVITATION_LIST_UNAVAILABLE");
     }
-    setInvites(j.invites ?? []);
   }
 
   useEffect(() => {
-    loadInvites();
+    void loadInvites().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function createInvite() {
-    setBusy(true);
-    setError(null);
-    setOnboardingUrl(null);
-    setExpiresAt(null);
+  function requireInvitationReview(message: string) {
+    outcomeUncertain.current = true;
+    setReviewRequired(true);
+    setError(message);
+  }
 
-    const payload = {
-      companyName: toStr(companyName),
-      companySlug: toStr(companySlug),
-      email: toStr(email).toLowerCase(),
-      role,
-      countryCode: String(countryCode || "").toUpperCase(),
-      city: resolvedCity || null,
-    };
+  async function refreshAfterInvitationRequest() {
+    try {
+      await loadInvites();
+    } catch {
+      requireInvitationReview(
+        "Unable to refresh existing invitations. Reload the page and review the invitation list before submitting again."
+      );
+    }
+  }
 
-    const r = await fetch("/api/admin/brand-invites/create", {
-      method: "POST",
-      headers: {
-          "content-type": "application/json",
-        },
-      body: JSON.stringify(payload),
-    });
+  async function handleInvitationResponse(response: Response) {
+    let result: Record<string, unknown>;
 
-    const j = await r.json().catch(() => ({}));
-    setBusy(false);
+    try {
+      const parsed = await response.json();
 
-    if (!r.ok) {
-      setError(j?.error ?? `Failed (${r.status})`);
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        Array.isArray(parsed)
+      ) {
+        throw new Error("INVALID_INVITATION_RESPONSE");
+      }
+
+      result = parsed;
+    } catch {
+      requireInvitationReview(
+        "The invitation request outcome could not be confirmed. Reload the page and check existing invitations before retrying."
+      );
       return;
     }
 
-    setOnboardingUrl(j.onboardingUrl);
-    setExpiresAt(j.expiresAt);
-    await loadInvites();
-  }
+    if (result.inviteCreated === true) {
+      const link =
+        typeof result.onboardingUrl === "string"
+          ? result.onboardingUrl.trim()
+          : "";
 
-  async function revokeInvite(id: string) {
-    setBusy(true);
-    setError(null);
+      const expiration =
+        typeof result.expiresAt === "string"
+          ? result.expiresAt
+          : null;
 
-    const r = await fetch("/api/admin/brand-invites/revoke", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        
-      },
-      body: JSON.stringify({ id }),
-    });
+      setOnboardingUrl(link || null);
+      setExpiresAt(expiration);
 
-    const j = await r.json().catch(() => ({}));
-    setBusy(false);
+      if (result.eventAccepted === true) {
+        setInvitationNotice(
+          "Invitation created. Klaviyo accepted the email event; actual email delivery has not been confirmed."
+        );
+      } else {
+        setInvitationNotice(
+          "Invitation created, but email event acceptance could not be confirmed. Copy the onboarding link and share it securely with the intended brand contact."
+        );
+      }
 
-    if (!r.ok) {
-      setError(j?.error ?? `Failed (${r.status})`);
-      return;
-    }
+      await refreshAfterInvitationRequest();
 
-    await loadInvites();
-  }
-
-async function resendInvite(row: InviteRow) {
-  if (busy) return;
-
-  setBusy(true);
-  setError(null);
-  setOnboardingUrl(null);
-  setExpiresAt(null);
-
-  try {
-    const response = await fetch("/api/admin/brand-invites/resend", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        inviteId: row.id,
-      }),
-    });
-
-    const result = await response.json().catch(() => ({}));
-
-    // A replacement invitation may have been created even if
-    // Klaviyo rejected the event.
-    if (result.onboardingUrl) {
-      setOnboardingUrl(result.onboardingUrl);
-    }
-
-    if (result.expiresAt) {
-      setExpiresAt(result.expiresAt);
-    }
-
-    if (!response.ok) {
-      setError(result.error ?? `Failed (${response.status})`);
-
-      if (result.inviteCreated) {
-        await loadInvites();
+      if (!link) {
+        requireInvitationReview(
+          "The invitation was created, but its onboarding link was not returned. Review existing invitations before continuing."
+        );
       }
 
       return;
     }
 
-    await loadInvites();
-  } catch (error) {
-    console.error("[brand-invites] Resend request failed", error);
+    if (
+      !response.ok &&
+      response.status >= 400 &&
+      response.status < 500 &&
+      result.ok === false
+    ) {
+      const message =
+        typeof result.error === "string"
+          ? result.error
+          : `Invitation request rejected (${response.status}).`;
 
-    setError(
-      "Unable to complete the resend request. Please refresh the invitation list before trying again."
+      await refreshAfterInvitationRequest();
+
+      if (!outcomeUncertain.current) {
+        setError(message);
+      }
+
+      return;
+    }
+
+    requireInvitationReview(
+      "The invitation request outcome could not be confirmed. An invitation may already exist. Reload the page and review existing invitations before retrying."
     );
-  } finally {
-    setBusy(false);
   }
-}
+
+  async function submitInvitationRequest(
+    endpoint: string,
+    payload: Record<string, unknown>
+  ) {
+    if (
+      !initialInvitesLoadedRef.current ||
+      submissionInProgress.current ||
+      outcomeUncertain.current ||
+      busy ||
+      reviewRequired
+    ) {
+      return;
+    }
+
+    submissionInProgress.current = true;
+    setBusy(true);
+    setError(null);
+    setInvitationNotice(null);
+    setOnboardingUrl(null);
+    setExpiresAt(null);
+
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      await handleInvitationResponse(response);
+    } catch {
+      requireInvitationReview(
+        "The invitation request could not be confirmed. An invitation may already exist. Reload the page and review existing invitations before retrying."
+      );
+    } finally {
+      submissionInProgress.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function createInvite() {
+    await submitInvitationRequest(
+      "/api/admin/brand-invites/create",
+      {
+        companyName: toStr(companyName),
+        companySlug: toStr(companySlug),
+        email: toStr(email).toLowerCase(),
+        role,
+        countryCode: String(countryCode || "").toUpperCase(),
+        city: resolvedCity || null,
+      }
+    );
+  }
+
+  async function revokeInvite(id: string) {
+    if (
+      !initialInvitesLoadedRef.current ||
+      submissionInProgress.current ||
+      outcomeUncertain.current ||
+      busy ||
+      reviewRequired
+    ) {
+      return;
+    }
+
+    submissionInProgress.current = true;
+    setBusy(true);
+    setError(null);
+    setInvitationNotice(null);
+    setOnboardingUrl(null);
+    setExpiresAt(null);
+
+    try {
+      const response = await fetch(
+        "/api/admin/brand-invites/revoke",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ id }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (response.ok && result?.ok === true) {
+        await refreshAfterInvitationRequest();
+        return;
+      }
+
+      if (
+        !response.ok &&
+        response.status >= 400 &&
+        response.status < 500 &&
+        result?.ok === false
+      ) {
+        await refreshAfterInvitationRequest();
+
+        if (!outcomeUncertain.current) {
+          setError(
+            typeof result.error === "string"
+              ? result.error
+              : `Revocation rejected (${response.status}).`
+          );
+        }
+
+        return;
+      }
+
+      requireInvitationReview(
+        "The revocation outcome could not be confirmed. Reload the page and review existing invitations before continuing."
+      );
+    } catch {
+      requireInvitationReview(
+        "The revocation outcome could not be confirmed. Reload the page and review existing invitations before continuing."
+      );
+    } finally {
+      submissionInProgress.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function resendInvite(row: InviteRow) {
+    if (row.usedAt) {
+      setError(
+        "This invitation has already been used or invalidated. Manual review is required."
+      );
+      return;
+    }
+
+    await submitInvitationRequest(
+      "/api/admin/brand-invites/resend",
+      {
+        inviteId: row.id,
+      }
+    );
+  }
 
   async function copy(text: string) {
     await navigator.clipboard.writeText(text);
@@ -427,16 +589,51 @@ async function resendInvite(row: InviteRow) {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 className="inline-flex items-center justify-center rounded-2xl bg-black px-4 py-3 text-sm font-medium text-white transition hover:bg-black/90 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={busy || !toStr(companyName) || !toStr(email) || !toStr(resolvedCity)}
+                disabled={invitationMutationsDisabled || !toStr(companyName) || !toStr(email) || !toStr(resolvedCity)}
                 onClick={createInvite}
               >
                 {busy ? "Generating..." : "Generate invite link"}
               </button>
             </div>
 
+            {initialInvitesPending ? (
+              <div
+                role="status"
+                className="rounded-2xl border border-black/10 bg-neutral-50 px-4 py-3 text-sm text-neutral-600"
+              >
+                Loading existing invitations. Invitation actions will become available once loading is complete.
+              </div>
+            ) : null}
+
             {error ? (
               <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
                 {error}
+              </div>
+            ) : null}
+
+            {invitationNotice ? (
+              <div
+                role="status"
+                className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"
+              >
+                {invitationNotice}
+              </div>
+            ) : null}
+
+            {reviewRequired ? (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <p>
+                  Invitation actions are temporarily disabled.
+                  Copy any available recovery link before reloading,
+                  then review the existing invitation list.
+                </p>
+                <button
+                  type="button"
+                  className="mt-3 rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-medium"
+                  onClick={() => window.location.reload()}
+                >
+                  Reload and review invitations
+                </button>
               </div>
             ) : null}
 
@@ -493,7 +690,7 @@ async function resendInvite(row: InviteRow) {
               </thead>
               <tbody>
                 {invites.map((row) => {
-                  const expired = new Date(row.expiresAt).getTime() < Date.now();
+                  const expired = new Date(row.expiresAt).getTime() <= Date.now();
                   const status = row.usedAt ? "Used/Revoked" : expired ? "Expired" : "Active";
 
                   return (
@@ -519,11 +716,11 @@ async function resendInvite(row: InviteRow) {
                         <div className="flex flex-wrap gap-2">
                           <button
                             className="inline-flex items-center justify-center rounded-xl border border-black/10 bg-white px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-black/[0.03] disabled:cursor-not-allowed disabled:opacity-50"
-                            disabled={busy}
+                            disabled={invitationMutationsDisabled || Boolean(row.usedAt)}
                             onClick={() => {
   const confirmed = window.confirm(
     `Create and submit a new invitation for ${row.email}?\n\n` +
-      "The previous invitation will remain valid until it expires or is revoked."
+      "The previous invitation will be invalidated when the replacement is created. Only the new onboarding link should be shared with the brand."
   );
 
   if (confirmed) {
@@ -535,7 +732,7 @@ async function resendInvite(row: InviteRow) {
                           </button>
                           <button
                             className="inline-flex items-center justify-center rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
-                            disabled={busy || Boolean(row.usedAt)}
+                            disabled={invitationMutationsDisabled || Boolean(row.usedAt)}
                             onClick={() => revokeInvite(row.id)}
                           >
                             Revoke
@@ -549,7 +746,11 @@ async function resendInvite(row: InviteRow) {
                 {invites.length === 0 && (
                   <tr>
                     <td className="px-4 py-8 text-sm text-neutral-500" colSpan={5}>
-                      No invites yet.
+                      {initialInvitesPending
+                        ? "Loading invitations..."
+                        : !initialInvitesLoaded
+                          ? "Invitation list unavailable."
+                          : "No invites yet."}
                     </td>
                   </tr>
                 )}

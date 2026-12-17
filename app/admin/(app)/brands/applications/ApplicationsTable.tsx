@@ -1,6 +1,7 @@
 "use client";
 
 type Item = {
+  invitationState: ApplicationInvitationResolution;
   id: string;
   firstName: string | null;
   lastName: string | null;
@@ -24,6 +25,8 @@ type Item = {
 
 import StatusSelect from "./StatusSelect";
 import ApplicationNotesButton from "./ApplicationNotesButton";
+import OnboardButton from "./OnboardButton";
+import type { ApplicationInvitationResolution } from "@/lib/brandInvites/applicationInvitationState";
 import Link from "next/link";
 
 function statusBadge(status: string) {
@@ -65,40 +68,64 @@ export default function ApplicationsTable({ items }: { items: Item[] }) {
   function syncScroll(fromId: string, toId: string) {
     return (e: React.UIEvent<HTMLDivElement>) => {
       const target = document.getElementById(toId);
-      if (target) target.scrollLeft = e.currentTarget.scrollLeft;
+      if (target && target.scrollLeft !== e.currentTarget.scrollLeft) {
+        target.scrollLeft = e.currentTarget.scrollLeft;
+      }
     };
   }
 
   return (
     <>
       <div
-        className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#e8ddd4] scrollbar-track-transparent"
+        className="w-full min-w-0 max-w-full overflow-x-auto scrollbar-thin scrollbar-thumb-[#e8ddd4] scrollbar-track-transparent"
         id="apps-scroll-top"
+        role="region"
+        aria-label="Brand applications horizontal scrollbar"
+        tabIndex={0}
         onScroll={syncScroll("apps-scroll-top", "apps-scroll-bottom")}
       >
-        <div style={{ height: 8 }} className="min-w-[1380px]" />
+        <div style={{ height: 8 }} className="w-full min-w-[2360px]" />
       </div>
 
       <div
-        className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#e8ddd4] scrollbar-track-transparent"
+        className="w-full min-w-0 max-w-full overflow-x-auto scrollbar-thin scrollbar-thumb-[#e8ddd4] scrollbar-track-transparent"
         id="apps-scroll-bottom"
+        role="region"
+        aria-label="Brand applications table"
+        tabIndex={0}
         onScroll={syncScroll("apps-scroll-bottom", "apps-scroll-top")}
       >
-        <table className="w-full min-w-[1380px] text-sm">
+        <table className="w-full min-w-[2360px] table-fixed text-sm" style={{ overflowWrap: "anywhere" }}>
+          <colgroup>
+            <col style={{ width: 160 }} />
+            <col style={{ width: 240 }} />
+            <col style={{ width: 160 }} />
+            <col style={{ width: 210 }} />
+            <col style={{ width: 200 }} />
+            <col style={{ width: 145 }} />
+            <col style={{ width: 150 }} />
+            <col style={{ width: 150 }} />
+            <col style={{ width: 185 }} />
+            <col style={{ width: 180 }} />
+            <col style={{ width: 235 }} />
+            <col style={{ width: 220 }} />
+            <col style={{ width: 125 }} />
+          </colgroup>
           <thead className="bg-[#fdf7f4] text-left">
             <tr className="text-xs uppercase tracking-[0.16em] text-[#a89280]">
-              <th className="px-4 py-4 font-semibold">Contact</th>
-              <th className="px-4 py-4 font-semibold">Email</th>
-              <th className="px-4 py-4 font-semibold">Phone</th>
-              <th className="px-4 py-4 font-semibold">Website</th>
-              <th className="px-4 py-4 font-semibold">Social</th>
-              <th className="px-4 py-4 font-semibold">Source</th>
-              <th className="px-4 py-4 font-semibold">Campaign</th>
-              <th className="px-4 py-4 font-semibold">Content</th>
-              <th className="px-4 py-4 font-semibold">Status</th>
-              <th className="px-4 py-4 font-semibold">Created</th>
-              <th className="px-4 py-4 font-semibold">Stage</th>
-              <th className="min-w-[110px] px-4 py-4 font-semibold">
+              <th scope="col" className="px-4 py-4 font-semibold">Contact</th>
+              <th scope="col" className="px-4 py-4 font-semibold">Email</th>
+              <th scope="col" className="px-4 py-4 font-semibold">Phone</th>
+              <th scope="col" className="px-4 py-4 font-semibold">Website</th>
+              <th scope="col" className="px-4 py-4 font-semibold">Social</th>
+              <th scope="col" className="px-4 py-4 font-semibold">Source</th>
+              <th scope="col" className="px-4 py-4 font-semibold">Campaign</th>
+              <th scope="col" className="px-4 py-4 font-semibold">Content</th>
+              <th scope="col" className="px-4 py-4 font-semibold">Status</th>
+              <th scope="col" className="px-4 py-4 font-semibold">Created</th>
+              <th scope="col" className="px-4 py-4 font-semibold">Stage</th>
+              <th scope="col" className="min-w-[240px] px-4 py-4 font-semibold">Onboarding</th>
+              <th scope="col" className="min-w-[110px] px-4 py-4 font-semibold">
   Notes
 </th>
             </tr>
@@ -112,7 +139,7 @@ export default function ApplicationsTable({ items }: { items: Item[] }) {
                   key={a.id}
                   className={["border-t border-black/5 align-top transition-colors hover:bg-black/[0.02]", rowHighlight(a.status)].join(" ")}
                 >
-                  <td className="px-6 py-4">
+                  <td className="px-4 py-4">
   <Link
     href={`/admin/brands/applications/${a.id}`}
     className="font-medium text-neutral-950 underline decoration-transparent underline-offset-4 transition hover:text-[#7B2D3E] hover:decoration-[#7B2D3E]/40"
@@ -120,30 +147,30 @@ export default function ApplicationsTable({ items }: { items: Item[] }) {
     {name}
   </Link>
 </td>
-                  <td className="px-6 py-4">
-                    <a className="break-all text-neutral-700 underline decoration-black/20 underline-offset-4 transition hover:text-neutral-950" href={`mailto:${a.email}`}>
+                  <td className="px-4 py-4">
+                    <a className="text-neutral-700 underline decoration-black/20 underline-offset-4 transition hover:text-neutral-950" href={`mailto:${a.email}`}>
                       {a.email}
                     </a>
                   </td>
-                  <td className="px-6 py-4">
+                  <td className="px-4 py-4">
                     {a.phone ? (
                       <a className="text-neutral-700 underline decoration-black/20 underline-offset-4 transition hover:text-neutral-950" href={`tel:${a.phone}`}>
                         {a.phone}
                       </a>
                     ) : <span className="text-neutral-400">—</span>}
                   </td>
-                  <td className="px-6 py-4">
+                  <td className="px-4 py-4">
                     {a.website ? (
-                      <a className="break-all text-neutral-700 underline decoration-black/20 underline-offset-4 transition hover:text-neutral-950"
+                      <a className="text-neutral-700 underline decoration-black/20 underline-offset-4 transition hover:text-neutral-950"
                         href={a.website.startsWith("http") ? a.website : `https://${a.website}`}
                         target="_blank" rel="noreferrer">
                         {a.website}
                       </a>
                     ) : <span className="text-neutral-400">—</span>}
                   </td>
-                  <td className="px-6 py-4">
+                  <td className="px-4 py-4">
                     {a.socialMedia ? (
-                      <a className="break-all text-neutral-700 underline decoration-black/20 underline-offset-4 transition hover:text-neutral-950"
+                      <a className="text-neutral-700 underline decoration-black/20 underline-offset-4 transition hover:text-neutral-950"
                         href={a.socialMedia.startsWith("http") ? a.socialMedia : `https://${a.socialMedia}`}
                         target="_blank" rel="noreferrer">
                         {a.socialMedia}
@@ -151,7 +178,7 @@ export default function ApplicationsTable({ items }: { items: Item[] }) {
                     ) : <span className="text-neutral-400">—</span>}
                   </td>
 
-                  <td className="px-6 py-4">
+                  <td className="px-4 py-4">
   {a.acquisitionSource ? (
     <span className="font-medium text-neutral-800">
       {acquisitionLabel(a.acquisitionSource)}
@@ -161,7 +188,7 @@ export default function ApplicationsTable({ items }: { items: Item[] }) {
   )}
 </td>
 
-<td className="px-6 py-4">
+<td className="px-4 py-4">
   {a.acquisitionCampaign ? (
     <span className="text-neutral-700">
       {acquisitionLabel(a.acquisitionCampaign)}
@@ -171,7 +198,7 @@ export default function ApplicationsTable({ items }: { items: Item[] }) {
   )}
 </td>
 
-<td className="px-6 py-4">
+<td className="px-4 py-4">
   {a.acquisitionContent ? (
     <span className="text-neutral-700">
       {acquisitionLabel(a.acquisitionContent)}
@@ -182,14 +209,21 @@ export default function ApplicationsTable({ items }: { items: Item[] }) {
 </td>
 
 
-                  <td className="px-6 py-4">
+                  <td className="px-4 py-4">
                     <span className={b.cls}>{b.label}</span>
                   </td>
-                  <td className="px-6 py-4 text-neutral-600">
+                  <td className="px-4 py-4 text-neutral-600">
                     {fmt(a.createdAt)}
                   </td>
-                  <td className="px-6 py-4">
+                  <td className="px-4 py-4">
                     <StatusSelect id={String(a.id)} value={String(a.status)} />
+                  </td>
+                  <td className="min-w-[240px] px-4 py-4">
+                    <OnboardButton
+                      key={`${a.id}:${a.invitationState.state}:${a.invitationState.inviteId ?? "none"}`}
+                      applicationId={String(a.id)}
+                      invitationState={a.invitationState}
+                    />
                   </td>
                   <td className="min-w-[110px] px-4 py-4">
   <ApplicationNotesButton
@@ -202,7 +236,7 @@ export default function ApplicationsTable({ items }: { items: Item[] }) {
             })}
             {items.length === 0 && (
               <tr>
-                <td colSpan={12} className="px-6 py-16 text-center text-sm text-neutral-500">
+                <td colSpan={13} className="px-4 py-16 text-left text-sm text-neutral-500">
                   No applications found.
                 </td>
               </tr>
