@@ -116,6 +116,7 @@ export async function submitShopperMarketingConsentToKlaviyo(
       headers: getHeaders(apiKey),
       body: JSON.stringify(body),
       cache: "no-store",
+      redirect: "error",
     }
   );
 

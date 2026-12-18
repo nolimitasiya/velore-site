@@ -2824,6 +2824,11 @@ model ShopperMarketingEvent {
   eventType ShopperMarketingEventType
   eventKey String @unique
 
+  // Original verified identity and consent generation.
+  // Legacy events remain unbound and cannot be dispatched.
+  email String?
+  consentVersion Int?
+
   status ShopperMarketingEventStatus @default(PENDING)
 
   attemptCount Int @default(0)
@@ -2876,8 +2881,11 @@ model ShopperMarketingConsentSync {
 
   submittedAt DateTime?
   providerJobId String?
+  providerProfileId String?
+  providerListId String?
   providerOperationType ShopperMarketingProviderOperationType?
   lastCheckedAt DateTime?
+  reconciliationAttemptedAt DateTime?
   reconciledAt DateTime?
   appliedAt DateTime?
   lastError String?
@@ -2908,11 +2916,13 @@ enum ShopperMarketingConsentSyncStatus {
   FAILED
   UNKNOWN
   SUPERSEDED
+  SATISFIED_WITHOUT_MUTATION
 }
 
 enum ShopperMarketingProviderOperationType {
   SUBSCRIBE
   UNSUBSCRIBE
+  ADD_TO_SHOPPER_LIST
   REMOVE_FROM_SHOPPER_LIST
 }
 

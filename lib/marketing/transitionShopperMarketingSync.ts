@@ -120,7 +120,7 @@ export async function classifyShopperMarketingProviderOperation(
   claimToken: string,
   providerOperationType: Exclude<
     ShopperMarketingProviderOperationType,
-    "SUBSCRIBE"
+    "SUBSCRIBE" | "ADD_TO_SHOPPER_LIST"
   >
 ): Promise<boolean> {
   if (!operationId.trim() || !claimToken.trim()) {

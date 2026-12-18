@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
 import { processOneShopperMarketingSync } from "@/lib/marketing/processShopperMarketingSync";
+import { runShopperMarketingReconciliation } from "@/lib/marketing/runShopperMarketingReconciliation";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -50,6 +51,31 @@ export async function GET(request: NextRequest) {
       ?.trim()
       .toLowerCase();
 
+
+    const reconciliationEnabled =
+      process.env.SHOPPER_MARKETING_RECONCILIATION_ENABLED ===
+      "true";
+
+    // Alternate five-minute execution windows. An unresolved
+    // reconciliation queue cannot consume every sync invocation.
+    const reconciliationWindow =
+      Math.floor(Date.now() / (5 * 60 * 1000)) % 2 === 0;
+
+    if (reconciliationEnabled && reconciliationWindow) {
+      const outcome =
+        await runShopperMarketingReconciliation(prisma, {
+          enabled: true,
+          allowedEmail: allowedEmail || undefined,
+        });
+
+
+      return NextResponse.json({
+        ok: true,
+        enabled: true,
+        providerSubmissionEnabled,
+        reconciliation: outcome,
+      });
+    }
 
     const result = await processOneShopperMarketingSync(
       prisma,

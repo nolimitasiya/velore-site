@@ -37,7 +37,26 @@ import {
   readShopperListMembershipFromKlaviyo,
 } from "../klaviyo/readShopperMarketingConsent";
 
+import {
+  assessShopperProviderOptIn,
+} from "./checkShopperProviderOptIn";
+
+import {
+  resolveSatisfiedShopperMarketingSync,
+} from "./resolveSatisfiedShopperMarketingSync";
+
+import { addShopperToKlaviyoList } from "../klaviyo/addShopperToList";
+import {
+  reserveShopperListAddition,
+  completeShopperListAddition,
+  freshShopperListAddition,
+  readShopperListWithdrawalScope,
+  type ShopperListWithdrawalScope,
+} from "./shopperListAddition";
+
 export type MarketingSyncWorkerResult =
+  | { status: "SHOPPER_LIST_ADDED" }
+  | { status: "SATISFIED_WITHOUT_MUTATION" }
   | { status: "EMPTY" }
   | { status: "READY_NOT_SUBMITTED" }
   | { status: "SUBMITTED"; providerJobId: string }
@@ -49,6 +68,7 @@ export type MarketingSyncWorkerResult =
 
 type WorkerOptions = {
   enableProviderSubmission?: boolean;
+
   // Not wired to cron. Historical submission remains explicitly disabled by default.
   enableHistoricalProviderSubmission?: boolean;
   allowedEmail?: string;
@@ -140,6 +160,8 @@ export async function processOneShopperMarketingSync(
   // seeing a provider list membership. Require positive prior evidence.
   // Any separate subscriber record limits the operation to shopper-list
   // removal. Never infer permission to suppress other lists globally.
+  let historicalListScope: ShopperListWithdrawalScope | null = null;
+  let historicalScopeChecked = false;
   let historicalSharedRecords: { newsletter: number; waitlist: number } | null = null;
   const historicalOwnershipFailure = async (): Promise<string | null> => {
     if (!historical) return null;
@@ -157,7 +179,7 @@ export async function processOneShopperMarketingSync(
             // Inspect the latest prior operation, not an older matching opt-in.
           },
           select: { providerJobId: true, consentVersion: true, reason: true,
-            desiredConsent: true, status: true, providerOperationType: true, appliedAt: true },
+            desiredConsent: true, status: true, providerOperationType: true, appliedAt: true, providerProfileId: true, providerListId: true },
           orderBy: [{ consentVersion: "desc" }, { createdAt: "desc" }],
         }),
         db.shopperMarketingConsentSync.count({
@@ -180,13 +202,29 @@ export async function processOneShopperMarketingSync(
         db.newsletterSubscriber.count({ where: { email } }),
         db.waitlistSubscriber.count({ where: { email } }),
       ]);
-      if (!previousOptIn?.providerJobId?.trim() || pairedReset !== 1 ||
-          previousOptIn.reason !== "ACCOUNT_OPT_IN" ||
+      const bulkOwned =
+        previousOptIn?.reason === "ACCOUNT_OPT_IN" &&
+        previousOptIn.providerOperationType === "SUBSCRIBE" &&
+        Boolean(previousOptIn.providerJobId?.trim());
+      const scope =
+        previousOptIn?.providerOperationType === "ADD_TO_SHOPPER_LIST" &&
+        (previousOptIn.reason === "REGISTRATION" || previousOptIn.reason === "ACCOUNT_OPT_IN") &&
+        previousOptIn.providerJobId === null &&
+        previousOptIn.providerProfileId?.trim() &&
+        previousOptIn.providerListId?.trim()
+          ? { profileId: previousOptIn.providerProfileId, listId: previousOptIn.providerListId }
+          : null;
+      if (!previousOptIn || (!bulkOwned && !scope) || pairedReset !== 1 ||
           previousOptIn.desiredConsent !== true || previousOptIn.status !== "APPLIED" ||
-          previousOptIn.providerOperationType !== "SUBSCRIBE" ||
           !previousOptIn.appliedAt || previousOptIn.consentVersion < 1) {
         return "OLD_ADDRESS_OWNERSHIP_REVIEW";
       }
+      if (historicalScopeChecked && (
+        historicalListScope?.profileId !== scope?.profileId ||
+        historicalListScope?.listId !== scope?.listId
+      )) return "OLD_ADDRESS_OWNERSHIP_CONFLICT";
+      historicalScopeChecked = true;
+      historicalListScope = scope;
       if (otherOwners !== 0 || otherHistory !== 0 || newerHistory !== 0) {
         return "OLD_ADDRESS_OWNERSHIP_CONFLICT";
       }
@@ -206,6 +244,7 @@ export async function processOneShopperMarketingSync(
   const initialHistoricalFailure = await historicalOwnershipFailure();
   if (initialHistoricalFailure) return blockAddressOperation(initialHistoricalFailure);
   const readHistoricalSharedRecords = () => historicalSharedRecords;
+  const readHistoricalListScope = (): ShopperListWithdrawalScope | null => historicalListScope;
 
   const ordering =
     await checkShopperMarketingProviderOrdering(
@@ -258,6 +297,8 @@ export async function processOneShopperMarketingSync(
     matchingWaitlistCount: number;
   } | null = null;
 
+  let currentListScope: ShopperListWithdrawalScope | null = null;
+  let currentScopeChecked = false;
   const revalidateBeforeProviderMutation = async (): Promise<MarketingSyncWorkerResult | null> => {
     if (withdrawalOwnership) {
       let reason: string | null = null;
@@ -290,6 +331,19 @@ export async function processOneShopperMarketingSync(
         return transitioned
           ? { status: "BLOCKED", reason }
           : { status: "TRANSITION_CONFLICT" };
+      }
+    }
+
+    if (currentScopeChecked) {
+      try {
+        const scope = await readShopperListWithdrawalScope(db, claimed);
+        if (Boolean(scope) !== Boolean(currentListScope) ||
+            scope?.profileId !== currentListScope?.profileId ||
+            scope?.listId !== currentListScope?.listId) {
+          return blockAddressOperation("WITHDRAWAL_LIST_SCOPE_CHANGED");
+        }
+      } catch {
+        return blockAddressOperation("WITHDRAWAL_LIST_SCOPE_LOOKUP_FAILED");
       }
     }
 
@@ -368,6 +422,16 @@ export async function processOneShopperMarketingSync(
   // enableProviderSubmission=true until provider ordering,
   // job reconciliation and shared-email safeguards pass.
   if (!claimed.desiredConsent) {
+    if (!historical) {
+      try {
+        currentListScope = await readShopperListWithdrawalScope(db, claimed);
+        currentScopeChecked = true;
+      } catch {
+        return blockAddressOperation("WITHDRAWAL_LIST_SCOPE_LOOKUP_FAILED");
+      }
+    }
+    const listScope = historical ? readHistoricalListScope() : currentListScope;
+
     // Klaviyo bulk unsubscribe can globally suppress an email.
     // Preserve independently confirmed newsletter consent.
     let confirmedNewsletterCount: number;
@@ -447,7 +511,7 @@ export async function processOneShopperMarketingSync(
 
     withdrawalOwnership = { confirmedNewsletterCount, matchingWaitlistCount };
 
-    if (!historicalListOnly && matchingWaitlistCount > 0 && confirmedNewsletterCount === 0) {
+    if (!listScope && !historicalListOnly && matchingWaitlistCount > 0 && confirmedNewsletterCount === 0) {
       const transitioned = await transitionShopperMarketingSync(
         db,
         claimed.id,
@@ -466,7 +530,7 @@ export async function processOneShopperMarketingSync(
         : { status: "TRANSITION_CONFLICT" };
     }
 
-    if (confirmedNewsletterCount > 0 || historicalListOnly) {
+    if (listScope || confirmedNewsletterCount > 0 || historicalListOnly) {
       // Preserve independently confirmed newsletter consent and any
       // historical separate subscriber records. Remove only shopper-list
       // membership; never globally unsubscribe.
@@ -491,6 +555,14 @@ export async function processOneShopperMarketingSync(
         }
       } catch {
         membership = "UNKNOWN";
+      }
+
+      if (listScope && (
+        (listScope.profileId !== null && listScope.profileId !== profileId) ||
+        (listScope.listId !== null &&
+          listScope.listId !== process.env.KLAVIYO_SHOPPER_LIST_ID?.trim())
+      )) {
+        return blockAddressOperation("WITHDRAWAL_LIST_IDENTITY_CHANGED");
       }
 
       if (!profileId || membership !== "MEMBER") {
@@ -530,6 +602,9 @@ export async function processOneShopperMarketingSync(
         const finalFailure = await revalidateBeforeProviderMutation();
         if (finalFailure) return finalFailure;
 
+        if (listScope?.listId && listScope.listId !== process.env.KLAVIYO_SHOPPER_LIST_ID?.trim()) {
+          return blockAddressOperation("WITHDRAWAL_LIST_IDENTITY_CHANGED");
+        }
         await removeShopperFromKlaviyoList({ profileId });
 
         // HTTP success establishes request acceptance only.
@@ -635,6 +710,155 @@ export async function processOneShopperMarketingSync(
 
     if (!classified) {
       return { status: "TRANSITION_CONFLICT" };
+    }
+  }
+
+  // Every provider opt-in requires current authorisation evidence.
+  // Withdrawal operations must not depend on opt-in eligibility.
+  if (claimed.desiredConsent) {
+    const authorisation = await assessShopperProviderOptIn(
+      db,
+      {
+        shopperId: claimed.shopperId,
+        email: claimed.email,
+        consentVersion: claimed.consentVersion,
+        desiredConsent: claimed.desiredConsent,
+      }
+    );
+
+    if (
+      authorisation.status === "SATISFIED_WITHOUT_MUTATION"
+    ) {
+      const finalFailure =
+        await revalidateBeforeProviderMutation();
+
+      if (finalFailure) return finalFailure;
+
+      const resolved =
+        await resolveSatisfiedShopperMarketingSync(db, {
+          operationId: claimed.id,
+          claimToken: claimed.claimToken,
+          profileId: authorisation.profileId,
+          observedAt: authorisation.observedAt,
+        });
+
+      if (resolved) {
+        return { status: "SATISFIED_WITHOUT_MUTATION" };
+      }
+
+      const transitioned =
+        await transitionShopperMarketingSync(
+          db,
+          claimed.id,
+          claimed.claimToken,
+          {
+            status: "UNKNOWN",
+            error:
+              "Provider opt-in blocked before submission: EXISTING_SUBSCRIPTION_RECONCILIATION_REQUIRED",
+          }
+        );
+
+      return transitioned
+        ? {
+            status: "BLOCKED",
+            reason:
+              "EXISTING_SUBSCRIPTION_RECONCILIATION_REQUIRED",
+          }
+        : { status: "TRANSITION_CONFLICT" };
+    }
+
+    if (authorisation.status === "LIST_MEMBERSHIP_REQUIRED") {
+      const input = {
+        operationId: claimed.id,
+        claimToken: claimed.claimToken,
+        profileId: authorisation.profileId,
+        listId: authorisation.listId,
+        observedAt: authorisation.observedAt,
+      };
+
+      const quarantine = async (reason: string, accepted = false): Promise<MarketingSyncWorkerResult> => {
+        const transitioned = await transitionShopperMarketingSync(
+          db, claimed.id, claimed.claimToken,
+          { status: "UNKNOWN", error: reason, ...(accepted ? { providerAccepted: true } : {}) }
+        );
+        return transitioned
+          ? { status: "UNKNOWN", reason }
+          : { status: "TRANSITION_CONFLICT" };
+      };
+
+      const finalFailure = await revalidateBeforeProviderMutation();
+      if (finalFailure) return finalFailure;
+
+      const finalOrdering = await checkShopperMarketingProviderOrdering(db, claimed);
+      if (finalOrdering.status === "BLOCKED") {
+        return quarantine(`Provider ordering blocked: ${finalOrdering.reason}`);
+      }
+
+      if (!freshShopperListAddition(input)) {
+        return quarantine("Provider opt-in blocked before submission: PROVIDER_OPT_IN_EVIDENCE_UNAVAILABLE");
+      }
+
+      if (!await reserveShopperListAddition(db, input)) {
+        return quarantine("Shopper-list addition reservation failed; no request submitted.");
+      }
+
+      // Recheck after the durable reservation. Never release a classified
+      // operation for blind retry, even when the final claim is invalid.
+      const reservedOrdering = await checkShopperMarketingProviderOrdering(db, claimed);
+      if (reservedOrdering.status !== "CLEAR") {
+        return quarantine("Shopper-list addition ordering changed; no request submitted.");
+      }
+      const finalValidation = await validateClaimedShopperMarketingSync(
+        db, claimed.id, claimed.claimToken
+      );
+      if (finalValidation.status === "SUPERSEDED") {
+        const transitioned = await transitionShopperMarketingSync(
+          db, claimed.id, claimed.claimToken, { status: "SUPERSEDED" }
+        );
+        return transitioned ? { status: "SUPERSEDED" } : { status: "TRANSITION_CONFLICT" };
+      }
+      if (finalValidation.status !== "READY" || !freshShopperListAddition(input)) {
+        return quarantine("Shopper-list addition final validation failed; no request submitted.");
+      }
+
+      let accepted = false;
+      try {
+        await addShopperToKlaviyoList({ profileId: input.profileId, listId: input.listId });
+        accepted = true;
+        // A 204 completes the list relationship write. It does not confer
+        // global consent or eligibility to dispatch promotional messages.
+        if (await completeShopperListAddition(db, input)) {
+          return { status: "SHOPPER_LIST_ADDED" };
+        }
+      } catch {
+        // A thrown network error may be an accepted operation. Never retry.
+      }
+
+      return quarantine(
+        accepted
+          ? "Shopper-list addition HTTP 204 received; database completion unverified."
+          : "Shopper-list addition failed or provider outcome is uncertain.",
+        accepted
+      );
+    }
+
+    if (authorisation.status !== "ALLOW") {
+      const transitioned = await transitionShopperMarketingSync(
+        db,
+        claimed.id,
+        claimed.claimToken,
+        {
+          status: "UNKNOWN",
+          error: `Provider opt-in blocked before submission: ${authorisation.reason}`,
+        }
+      );
+
+      return transitioned
+        ? {
+            status: "BLOCKED",
+            reason: authorisation.reason,
+          }
+        : { status: "TRANSITION_CONFLICT" };
     }
   }
 

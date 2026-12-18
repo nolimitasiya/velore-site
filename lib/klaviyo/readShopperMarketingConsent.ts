@@ -9,7 +9,20 @@ export type KlaviyoMarketingConsentState =
   | "NEVER_SUBSCRIBED"
   | "UNKNOWN";
 
+export type KlaviyoSuppressionEvidence = {
+  reason: string;
+  timestamp: string;
+};
+
+export type KlaviyoListSuppressionEvidence =
+  KlaviyoSuppressionEvidence & {
+    listId: string;
+  };
+
 export type KlaviyoMarketingConsentResult = {
+  listSuppressionEvidence?: KlaviyoListSuppressionEvidence[] | null;
+  profileExistence?: "CONFIRMED_ABSENT" | "CONFIRMED_PRESENT";
+  suppressionEvidence?: KlaviyoSuppressionEvidence[] | null;
   state: KlaviyoMarketingConsentState;
   profileId: string | null;
   consentTimestamp?: string | null;
@@ -30,11 +43,118 @@ type KlaviyoProfile = {
           last_updated?: unknown;
           method?: unknown;
           can_receive_email_marketing?: unknown;
+          suppression?: unknown;
+          list_suppressions?: unknown;
         };
       };
     };
   };
 };
+
+/**
+ * A missing or malformed suppression field does not establish
+ * that a profile is free from suppression.
+ */
+export function parseKlaviyoSuppressionEvidence(
+  value: unknown
+): KlaviyoSuppressionEvidence[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+
+  const evidence: KlaviyoSuppressionEvidence[] = [];
+
+  for (const entry of value) {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      typeof entry.reason !== "string" ||
+      !entry.reason.trim() ||
+      typeof entry.timestamp !== "string" ||
+      !Number.isFinite(Date.parse(entry.timestamp))
+    ) {
+      return null;
+    }
+
+    evidence.push({
+      reason: entry.reason.trim(),
+      timestamp: entry.timestamp,
+    });
+  }
+
+  return evidence;
+}
+
+/**
+ * Missing, malformed or incomplete list suppression evidence
+ * must never be interpreted as an empty suppression list.
+ */
+export function parseKlaviyoListSuppressionEvidence(
+  value: unknown
+): KlaviyoListSuppressionEvidence[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+
+  const evidence: KlaviyoListSuppressionEvidence[] = [];
+
+  for (const entry of value) {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      typeof entry.list_id !== "string" ||
+      !entry.list_id.trim() ||
+      entry.list_id !== entry.list_id.trim() ||
+      typeof entry.reason !== "string" ||
+      !entry.reason.trim() ||
+      typeof entry.timestamp !== "string" ||
+      !Number.isFinite(Date.parse(entry.timestamp))
+    ) {
+      return null;
+    }
+
+    evidence.push({
+      listId: entry.list_id,
+      reason: entry.reason.trim(),
+      timestamp: entry.timestamp,
+    });
+  }
+
+  return evidence;
+}
+
+export function classifyShopperListSuppression(
+  evidence: KlaviyoListSuppressionEvidence[] | null | undefined,
+  shopperListId: string
+): "CLEAR" | "SUPPRESSED" | "UNKNOWN" {
+  if (
+    typeof shopperListId !== "string" ||
+    !shopperListId.trim() ||
+    shopperListId !== shopperListId.trim() ||
+    !Array.isArray(evidence)
+  ) {
+    return "UNKNOWN";
+  }
+
+  for (const entry of evidence) {
+    if (
+      !entry ||
+      typeof entry.listId !== "string" ||
+      !entry.listId.trim() ||
+      entry.listId !== entry.listId.trim() ||
+      typeof entry.reason !== "string" ||
+      !entry.reason.trim() ||
+      typeof entry.timestamp !== "string" ||
+      !Number.isFinite(Date.parse(entry.timestamp))
+    ) {
+      return "UNKNOWN";
+    }
+  }
+
+  return evidence.some(entry => entry.listId === shopperListId)
+    ? "SUPPRESSED"
+    : "CLEAR";
+}
 
 export function classifyKlaviyoMarketingConsent(
   profile: KlaviyoProfile | null
@@ -50,6 +170,24 @@ export function classifyKlaviyoMarketingConsent(
     profile.attributes?.subscriptions?.email?.marketing;
 
   const consent = marketing?.consent;
+
+  const suppressionEvidence =
+    marketing && "suppression" in marketing
+      ? {
+          suppressionEvidence:
+            parseKlaviyoSuppressionEvidence(marketing.suppression),
+        }
+      : {};
+
+  const listSuppressionEvidence =
+    marketing && "list_suppressions" in marketing
+      ? {
+          listSuppressionEvidence:
+            parseKlaviyoListSuppressionEvidence(
+              marketing.list_suppressions
+            ),
+        }
+      : {};
 
   const evidence = {
     consentTimestamp:
@@ -78,6 +216,8 @@ export function classifyKlaviyoMarketingConsent(
     return {
       state: consent,
       profileId: profile.id,
+      ...suppressionEvidence,
+      ...listSuppressionEvidence,
       ...(Object.values(evidence).some((value) => value !== null) ? evidence : {}),
     };
   }
@@ -85,12 +225,15 @@ export function classifyKlaviyoMarketingConsent(
   return {
     state: "UNKNOWN",
     profileId: profile.id,
+    ...suppressionEvidence,
+      ...listSuppressionEvidence,
     ...(Object.values(evidence).some((value) => value !== null) ? evidence : {}),
   };
 }
 
 export async function readShopperMarketingConsentFromKlaviyo(
-  email: string
+  email: string,
+  options: { includeProfileEvidence?: boolean } = {}
 ): Promise<KlaviyoMarketingConsentResult> {
   const normalisedEmail = email.trim().toLowerCase();
 
@@ -148,8 +291,25 @@ export async function readShopperMarketingConsentFromKlaviyo(
     };
   }
 
-  // One result on an incomplete page does not establish a unique identity.
+  // Absence requires a valid, explicitly complete filtered response.
   const links = "links" in payload ? payload.links : null;
+
+  if (
+    options.includeProfileEvidence === true &&
+    links &&
+    typeof links === "object" &&
+    "next" in links &&
+    links.next === null &&
+    payload.data.length === 0
+  ) {
+    return {
+      state: "UNKNOWN",
+      profileId: null,
+      profileExistence: "CONFIRMED_ABSENT",
+    };
+  }
+
+  // One result on an incomplete page does not establish a unique identity.
   if (
     !links || typeof links !== "object" ||
     !("next" in links) || links.next !== null ||
@@ -175,7 +335,19 @@ export async function readShopperMarketingConsentFromKlaviyo(
     };
   }
 
-  return classifyKlaviyoMarketingConsent(profile);
+  const result = classifyKlaviyoMarketingConsent(profile);
+
+  if (options.includeProfileEvidence !== true || !result.profileId) {
+    return result;
+  }
+
+  return {
+    ...result,
+    profileExistence: "CONFIRMED_PRESENT",
+    suppressionEvidence: result.suppressionEvidence ?? null,
+    listSuppressionEvidence:
+      result.listSuppressionEvidence ?? null,
+  };
 }
 
 /**

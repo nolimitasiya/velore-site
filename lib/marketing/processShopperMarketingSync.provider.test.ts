@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -24,6 +24,10 @@ vi.mock("./checkShopperMarketingProviderOrdering", () => ({
   checkShopperMarketingProviderOrdering: vi.fn(),
 }));
 
+vi.mock("./checkShopperProviderOptIn", () => ({
+  assessShopperProviderOptIn: vi.fn(),
+}));
+
 vi.mock("../klaviyo/shopperMarketingConsent", () => ({
   submitShopperMarketingConsentToKlaviyo: vi.fn(),
 }));
@@ -36,6 +40,26 @@ vi.mock("../klaviyo/readShopperMarketingConsent", () => ({
   readShopperMarketingConsentFromKlaviyo: vi.fn(),
   readShopperListMembershipFromKlaviyo: vi.fn(),
 }));
+
+vi.mock("../klaviyo/addShopperToList", () => ({ addShopperToKlaviyoList: vi.fn() }));
+vi.mock("./shopperListAddition", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./shopperListAddition")>(),
+  reserveShopperListAddition: vi.fn(),
+  completeShopperListAddition: vi.fn(),
+  readShopperListWithdrawalScope: vi.fn(),
+}));
+
+import { addShopperToKlaviyoList } from "../klaviyo/addShopperToList";
+import {
+  reserveShopperListAddition,
+  completeShopperListAddition,
+  readShopperListWithdrawalScope,
+} from "./shopperListAddition";
+
+const addToList = vi.mocked(addShopperToKlaviyoList);
+const reserveList = vi.mocked(reserveShopperListAddition);
+const completeList = vi.mocked(completeShopperListAddition);
+const listScope = vi.mocked(readShopperListWithdrawalScope);
 
 import { removeShopperFromKlaviyoList } from "../klaviyo/removeShopperFromList";
 import { processOneShopperMarketingSync } from "./processShopperMarketingSync";
@@ -53,6 +77,10 @@ import {
   readShopperMarketingConsentFromKlaviyo,
   readShopperListMembershipFromKlaviyo,
 } from "../klaviyo/readShopperMarketingConsent";
+
+import { assessShopperProviderOptIn } from "./checkShopperProviderOptIn";
+
+const authoriseOptIn = vi.mocked(assessShopperProviderOptIn);
 
 const claim = vi.mocked(claimShopperMarketingSync);
 const validate = vi.mocked(validateClaimedShopperMarketingSync);
@@ -78,8 +106,14 @@ const operation = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.stubEnv("KLAVIYO_SHOPPER_LIST_ID", "fixture-shopper-list");
+  reserveList.mockResolvedValue(true);
+  completeList.mockResolvedValue(true);
+  listScope.mockResolvedValue(null);
+  addToList.mockResolvedValue(undefined);
 
   claim.mockResolvedValue({ ...operation });
+  authoriseOptIn.mockResolvedValue({ status: "ALLOW" });
   validate.mockResolvedValue({
     status: "READY",
     reason: "CURRENT_CONSENT",
@@ -94,37 +128,62 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => { vi.unstubAllEnvs(); });
+
 describe("Shopper marketing re-subscription", () => {
-  it("allows a shopper to subscribe again after withdrawing consent", async () => {
-    const versions = [
-      { ...operation, consentVersion: 1, desiredConsent: true },
-      { ...operation, consentVersion: 2, desiredConsent: false },
-      { ...operation, consentVersion: 3, desiredConsent: true },
-    ];
+  it("permits a newly authorised consent version", async () => {
+    claim.mockResolvedValueOnce({
+      ...operation,
+      consentVersion: 3,
+    });
 
-    for (const current of versions) {
-      claim.mockResolvedValueOnce(current);
+    authoriseOptIn.mockResolvedValueOnce({
+      status: "ALLOW",
+    });
 
-      if (!current.desiredConsent) {
-        readConsent.mockResolvedValueOnce({
-          profileId: "test-profile",
-        } as never);
+    const result = await processOneShopperMarketingSync(
+      {} as never,
+      { enableProviderSubmission: true }
+    );
 
-        readMembership.mockResolvedValueOnce("MEMBER");
+    expect(result.status).toBe("SUBMITTED");
 
-        classify.mockResolvedValueOnce(true);
+    expect(authoriseOptIn).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        shopperId: operation.shopperId,
+        email: operation.email,
+        consentVersion: 3,
+        desiredConsent: true,
       }
+    );
 
-      await processOneShopperMarketingSync(
-        {} as never,
-        { enableProviderSubmission: true }
-      );
-    }
-
-    expect(submit).toHaveBeenCalledWith({
+    expect(submit).toHaveBeenCalledExactlyOnceWith({
       email: operation.email,
       action: "SUBSCRIBE",
     });
+  });
+
+  it("blocks resubscription when provider review is required", async () => {
+    claim.mockResolvedValueOnce({
+      ...operation,
+      consentVersion: 3,
+    });
+
+    authoriseOptIn.mockResolvedValueOnce({
+      status: "BLOCK",
+      reason: "PROVIDER_RESUBSCRIPTION_REVIEW_REQUIRED",
+    });
+
+    expect(await processOneShopperMarketingSync(
+      {} as never,
+      { enableProviderSubmission: true }
+    )).toEqual({
+      status: "BLOCKED",
+      reason: "PROVIDER_RESUBSCRIPTION_REVIEW_REQUIRED",
+    });
+
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 describe("Final consent revalidation", () => {
@@ -473,6 +532,7 @@ describe("Klaviyo unsubscribe membership safety", () => {
   } as never;
   beforeEach(() => {
     vi.resetAllMocks();
+    listScope.mockResolvedValue(null);
 
     claim.mockResolvedValue({
       ...operation,
@@ -877,6 +937,20 @@ describe("Historical address provider ownership", () => {
   }
   const enabled = { enableProviderSubmission: true, enableHistoricalProviderSubmission: true };
 
+  it("uses scoped removal for a prior list-only old-address admission", async () => {
+    const { db, prior, priorEvidence } = historicalFixture();
+    prior.mockResolvedValue({
+      ...priorEvidence, reason: "REGISTRATION", providerJobId: null,
+      providerOperationType: "ADD_TO_SHOPPER_LIST",
+      providerProfileId: "historical-profile", providerListId: "fixture-shopper-list",
+    });
+    expect(await processOneShopperMarketingSync(db, enabled)).toEqual({
+      status: "UNKNOWN", reason: "SHOPPER_LIST_REMOVAL_RECONCILIATION_REQUIRED",
+    });
+    expect(removeFromList).toHaveBeenCalledExactlyOnceWith({ profileId: "historical-profile" });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it("does not enable historical provider submission by default", async () => {
     const { db } = historicalFixture();
     expect(await processOneShopperMarketingSync(db, { enableProviderSubmission: true }))
@@ -1031,6 +1105,316 @@ describe("Historical address provider ownership", () => {
     claim.mockResolvedValue({ ...operation, reason: "EMAIL_CHANGE_NEW_ADDRESS", desiredConsent: false });
     expect(await processOneShopperMarketingSync({} as never, enabled)).toEqual({ status: "BLOCKED", reason: "NEW_ADDRESS_RESET_REVIEW_REQUIRED" });
     expect(readConsent).not.toHaveBeenCalled();
+    expect(removeFromList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe("Mandatory provider opt-in authorisation", () => {
+  it("requires authorisation without an optional enforcement flag", async () => {
+    const result = await processOneShopperMarketingSync(
+      {} as never,
+      { enableProviderSubmission: true }
+    );
+
+    expect(result.status).toBe("SUBMITTED");
+
+    expect(authoriseOptIn).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      {
+        shopperId: operation.shopperId,
+        email: operation.email,
+        consentVersion: operation.consentVersion,
+        desiredConsent: true,
+      }
+    );
+
+    expect(validate).toHaveBeenCalledTimes(2);
+
+    expect(authoriseOptIn.mock.invocationCallOrder[0])
+      .toBeLessThan(validate.mock.invocationCallOrder[1]);
+
+    expect(validate.mock.invocationCallOrder[1])
+      .toBeLessThan(submit.mock.invocationCallOrder[0]);
+  });
+
+  it.each([
+    "PROVIDER_SUPPRESSION_REQUIRES_REVIEW",
+    "PROVIDER_SUPPRESSION_UNVERIFIED",
+    "PROVIDER_IDENTITY_UNVERIFIED",
+    "PROVIDER_WITHDRAWAL_SUPERSEDES_CONSENT",
+    "SHOPPER_NOT_MARKETING_ELIGIBLE",
+    "EMAIL_VERIFICATION_REQUIRED",
+    "EXISTING_SUBSCRIPTION_RECONCILIATION_REQUIRED",
+    "EXISTING_PROFILE_LIST_SUPPRESSION_REVIEW_REQUIRED",
+    "PROVIDER_OPT_IN_EVIDENCE_UNAVAILABLE",
+    "LOCAL_CONSENT_EVIDENCE_CHANGED",
+    "PROVIDER_RESUBSCRIPTION_REVIEW_REQUIRED",
+  ])("never dispatches blocked opt-in: %s", async (reason) => {
+    authoriseOptIn.mockResolvedValueOnce({
+      status: "BLOCK",
+      reason,
+    });
+
+    const result = await processOneShopperMarketingSync(
+      {} as never,
+      { enableProviderSubmission: true }
+    );
+
+    expect(result).toEqual({
+      status: "BLOCKED",
+      reason,
+    });
+
+    expect(authoriseOptIn).toHaveBeenCalledTimes(1);
+    expect(validate).toHaveBeenCalledTimes(1);
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(removeFromList).not.toHaveBeenCalled();
+
+    expect(transition).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      operation.id,
+      operation.claimToken,
+      {
+        status: "UNKNOWN",
+        error: `Provider opt-in blocked before submission: ${reason}`,
+      }
+    );
+  });
+
+  it("does not submit after an authorisation-block transition conflict", async () => {
+    authoriseOptIn.mockResolvedValueOnce({
+      status: "BLOCK",
+      reason: "PROVIDER_IDENTITY_UNVERIFIED",
+    });
+
+    transition.mockResolvedValueOnce(false);
+
+    expect(await processOneShopperMarketingSync(
+      {} as never,
+      { enableProviderSubmission: true }
+    )).toEqual({
+      status: "TRANSITION_CONFLICT",
+    });
+
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("does not authorise or submit when provider submission is disabled", async () => {
+    expect(await processOneShopperMarketingSync(
+      {} as never,
+      { enableProviderSubmission: false }
+    )).toEqual({
+      status: "READY_NOT_SUBMITTED",
+    });
+
+    expect(authoriseOptIn).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("does not authorise when provider ordering is blocked", async () => {
+    ordering.mockResolvedValueOnce({
+      status: "BLOCKED",
+      reason: "SHOPPER_OPERATION_UNRESOLVED",
+    });
+
+    const result = await processOneShopperMarketingSync(
+      {} as never,
+      { enableProviderSubmission: true }
+    );
+
+    expect(result.status).toBe("BLOCKED");
+    expect(authoriseOptIn).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("still rejects superseded consent after authorisation", async () => {
+    validate
+      .mockResolvedValueOnce({
+        status: "READY",
+        reason: "CURRENT_CONSENT",
+      })
+      .mockResolvedValueOnce({
+        status: "SUPERSEDED",
+        reason: "CONSENT_VERSION_CHANGED",
+      } as never);
+
+    expect(await processOneShopperMarketingSync(
+      {} as never,
+      { enableProviderSubmission: true }
+    )).toEqual({
+      status: "SUPERSEDED",
+    });
+
+    expect(authoriseOptIn).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("does not submit after an unexpected authorisation exception", async () => {
+    authoriseOptIn.mockRejectedValueOnce(
+      new Error("Synthetic guard failure")
+    );
+
+    await expect(processOneShopperMarketingSync(
+      {} as never,
+      { enableProviderSubmission: true }
+    )).rejects.toThrow("Synthetic guard failure");
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(removeFromList).not.toHaveBeenCalled();
+  });
+
+  it("does not subject withdrawals to opt-in authorisation", async () => {
+    claim.mockResolvedValueOnce({
+      ...operation,
+      reason: "ACCOUNT_OPT_OUT",
+      desiredConsent: false,
+    });
+
+    authoriseOptIn.mockResolvedValue({
+      status: "BLOCK",
+      reason: "CURRENT_OPT_IN_NOT_AUTHORISED",
+    });
+
+    const db = {
+      newsletterSubscriber: {
+        count: vi.fn().mockResolvedValue(0),
+      },
+      waitlistSubscriber: {
+        count: vi.fn().mockResolvedValue(0),
+      },
+    };
+
+    readConsent.mockResolvedValue({
+      state: "SUBSCRIBED",
+      profileId: "test-profile",
+    });
+
+    readMembership.mockResolvedValue("MEMBER");
+
+    const result = await processOneShopperMarketingSync(
+      db as never,
+      { enableProviderSubmission: true }
+    );
+
+    expect(result.status).toBe("SUBMITTED");
+
+    expect(authoriseOptIn).not.toHaveBeenCalled();
+
+    expect(submit).toHaveBeenCalledExactlyOnceWith({
+      email: operation.email,
+      action: "UNSUBSCRIBE",
+    });
+  });
+});
+
+describe("list-only delivery and withdrawal", () => {
+  function authoriseList() {
+    authoriseOptIn.mockResolvedValue({
+      status: "LIST_MEMBERSHIP_REQUIRED",
+      profileId: "fixture-profile",
+      listId: "fixture-shopper-list",
+      observedAt: new Date(),
+    });
+  }
+  const enabled = { enableProviderSubmission: true };
+
+  it.each(["REGISTRATION", "ACCOUNT_OPT_IN"])(
+    "reserves and completes %s with only a list relationship",
+    async reason => {
+      claim.mockResolvedValue({ ...operation, reason });
+      authoriseList();
+      expect(await processOneShopperMarketingSync({} as never, enabled))
+        .toEqual({ status: "SHOPPER_LIST_ADDED" });
+      expect(reserveList).toHaveBeenCalledTimes(1);
+      expect(addToList).toHaveBeenCalledExactlyOnceWith({
+        profileId: "fixture-profile", listId: "fixture-shopper-list",
+      });
+      expect(completeList).toHaveBeenCalledTimes(1);
+      expect(reserveList.mock.invocationCallOrder[0]).toBeLessThan(addToList.mock.invocationCallOrder[0]);
+      expect(addToList.mock.invocationCallOrder[0]).toBeLessThan(completeList.mock.invocationCallOrder[0]);
+      expect(validate).toHaveBeenCalledTimes(3);
+      expect(submit).not.toHaveBeenCalled();
+    }
+  );
+
+  it("does not transmit a stale or conflicting reservation", async () => {
+    authoriseList();
+    reserveList.mockResolvedValue(false);
+    expect((await processOneShopperMarketingSync({} as never, enabled)).status).toBe("UNKNOWN");
+    expect(addToList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("rejects withdrawal after reservation before any provider write", async () => {
+    authoriseList();
+    validate.mockResolvedValueOnce({ status: "READY", reason: "CURRENT_CONSENT" })
+      .mockResolvedValueOnce({ status: "READY", reason: "CURRENT_CONSENT" })
+      .mockResolvedValueOnce({ status: "SUPERSEDED", reason: "CONSENT_VERSION_CHANGED" } as never);
+    expect(await processOneShopperMarketingSync({} as never, enabled)).toEqual({ status: "SUPERSEDED" });
+    expect(addToList).not.toHaveBeenCalled();
+    expect(completeList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("does not dispatch when the list target changes", async () => {
+    authoriseList();
+    vi.stubEnv("KLAVIYO_SHOPPER_LIST_ID", "different-list");
+    expect((await processOneShopperMarketingSync({} as never, enabled)).status).toBe("UNKNOWN");
+    expect(reserveList).not.toHaveBeenCalled();
+    expect(addToList).not.toHaveBeenCalled();
+  });
+
+  it("quarantines uncertain network outcomes and never falls back to subscription", async () => {
+    authoriseList();
+    addToList.mockRejectedValueOnce(new Error("fixture lost response"));
+    expect((await processOneShopperMarketingSync({} as never, enabled)).status).toBe("UNKNOWN");
+    expect(addToList).toHaveBeenCalledTimes(1);
+    expect(completeList).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(transition).toHaveBeenCalledWith(expect.anything(), operation.id, operation.claimToken,
+      { status: "UNKNOWN", error: "Shopper-list addition failed or provider outcome is uncertain." });
+  });
+
+  it("quarantines a 204 when the completion CAS fails", async () => {
+    authoriseList();
+    completeList.mockResolvedValue(false);
+    expect((await processOneShopperMarketingSync({} as never, enabled)).status).toBe("UNKNOWN");
+    expect(addToList).toHaveBeenCalledTimes(1);
+    expect(transition).toHaveBeenCalledWith(expect.anything(), operation.id, operation.claimToken,
+      expect.objectContaining({ status: "UNKNOWN", providerAccepted: true }));
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("removes only shopper-list membership after scoped admission", async () => {
+    claim.mockResolvedValue({ ...operation, desiredConsent: false, reason: "ACCOUNT_OPT_OUT" });
+    listScope.mockResolvedValue({ profileId: "fixture-profile", listId: "fixture-shopper-list" });
+    readConsent.mockResolvedValue({ state: "SUBSCRIBED", profileId: "fixture-profile" });
+    readMembership.mockResolvedValue("MEMBER");
+    const db = {
+      newsletterSubscriber: { count: vi.fn().mockResolvedValue(0) },
+      waitlistSubscriber: { count: vi.fn().mockResolvedValue(0) },
+    };
+    expect(await processOneShopperMarketingSync(db as never, enabled)).toEqual({
+      status: "UNKNOWN", reason: "SHOPPER_LIST_REMOVAL_RECONCILIATION_REQUIRED",
+    });
+    expect(removeFromList).toHaveBeenCalledExactlyOnceWith({ profileId: "fixture-profile" });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks withdrawal on mismatched scoped provider identity", async () => {
+    claim.mockResolvedValue({ ...operation, desiredConsent: false, reason: "ACCOUNT_OPT_OUT" });
+    listScope.mockResolvedValue({ profileId: "fixture-profile", listId: "fixture-shopper-list" });
+    readConsent.mockResolvedValue({ state: "SUBSCRIBED", profileId: "unrelated-profile" });
+    readMembership.mockResolvedValue("MEMBER");
+    const db = {
+      newsletterSubscriber: { count: vi.fn().mockResolvedValue(0) },
+      waitlistSubscriber: { count: vi.fn().mockResolvedValue(0) },
+    };
+    expect(await processOneShopperMarketingSync(db as never, enabled)).toEqual({
+      status: "BLOCKED", reason: "WITHDRAWAL_LIST_IDENTITY_CHANGED",
+    });
     expect(removeFromList).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
   });

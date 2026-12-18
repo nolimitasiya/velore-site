@@ -56,8 +56,12 @@ function fixture() {
 }
 
 describe("retireStaleShopperMarketingOptIn", () => {
-  it("retires an outdated opt-in proven blocked before dispatch", async () => {
-    const { db, updateMany } = fixture();
+  it.each(["ACCOUNT_OPT_IN", "REGISTRATION"] as const)(
+    "retires an outdated %s proven blocked before dispatch",
+    async (reason) => {
+    const { db, operation, updateMany } = fixture();
+
+    operation.reason = reason;
 
     await expect(
       retireStaleShopperMarketingOptIn(db, "operation-1")
@@ -67,7 +71,7 @@ describe("retireStaleShopperMarketingOptIn", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           status: "UNKNOWN",
-          reason: "ACCOUNT_OPT_IN",
+          reason,
           desiredConsent: true,
           claimToken: null,
           claimedAt: null,
@@ -102,7 +106,7 @@ describe("retireStaleShopperMarketingOptIn", () => {
     ["active claim", { claimToken: "active-token" }],
     ["active claim timestamp", { claimedAt: new Date() }],
     ["withdrawal operation", { desiredConsent: false }],
-    ["different reason", { reason: "REGISTRATION" }],
+    ["different reason", { reason: "EMAIL_CHANGE_OLD_ADDRESS" }],
     ["accepted submission", { submittedAt: new Date() }],
     ["provider job", { providerJobId: "job-123" }],
     ["provider check", { lastCheckedAt: new Date() }],
@@ -218,5 +222,87 @@ describe("retireStaleShopperMarketingOptIn", () => {
     await expect(
       retireStaleShopperMarketingOptIn(db, "operation-1")
     ).resolves.toEqual({ status: "NOT_ELIGIBLE" });
+  });
+});
+
+describe("guard-blocked opt-in retirement", () => {
+  it.each(["ACCOUNT_OPT_IN", "REGISTRATION"] as const)(
+    "retires a guarded %s first attempt after newer withdrawal",
+    async (reason) => {
+    const { db, operation, updateMany } = fixture();
+
+    operation.reason = reason;
+
+    operation.lastError =
+      "Provider opt-in blocked before submission: PROVIDER_IDENTITY_UNVERIFIED";
+
+    await expect(
+      retireStaleShopperMarketingOptIn(db, operation.id)
+    ).resolves.toEqual({ status: "RETIRED" });
+
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          attemptCount: 1,
+          providerJobId: null,
+          submittedAt: null,
+          lastError: operation.lastError,
+        }),
+        data: expect.objectContaining({
+          status: "SUPERSEDED",
+        }),
+      })
+    );
+  });
+
+  it.each(["ACCOUNT_OPT_IN", "REGISTRATION"] as const)(
+    "does not retire current %s consent merely because the guard blocked",
+    async (reason) => {
+    const { db, operation, shopper, updateMany } = fixture();
+
+    operation.reason = reason;
+
+    operation.lastError =
+      "Provider opt-in blocked before submission: PROVIDER_IDENTITY_UNVERIFIED";
+
+    shopper.marketingConsent = true;
+
+    await expect(
+      retireStaleShopperMarketingOptIn(db, operation.id)
+    ).resolves.toEqual({ status: "NOT_ELIGIBLE" });
+
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each(["ACCOUNT_OPT_IN", "REGISTRATION"] as const)(
+    "does not retire a guard-blocked %s with multiple attempts",
+    async (reason) => {
+    const { db, operation, updateMany } = fixture();
+
+    operation.reason = reason;
+
+    operation.lastError =
+      "Provider opt-in blocked before submission: PROVIDER_IDENTITY_UNVERIFIED";
+
+    operation.attemptCount = 2;
+
+    await expect(
+      retireStaleShopperMarketingOptIn(db, operation.id)
+    ).resolves.toEqual({ status: "NOT_ELIGIBLE" });
+
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it("does not retire an operation based on an arbitrary guard error suffix", async () => {
+    const { db, operation, updateMany } = fixture();
+
+    operation.lastError =
+      "Provider opt-in blocked before submission: UNRECOGNISED_REASON";
+
+    await expect(
+      retireStaleShopperMarketingOptIn(db, operation.id)
+    ).resolves.toEqual({ status: "NOT_ELIGIBLE" });
+
+    expect(updateMany).not.toHaveBeenCalled();
   });
 });

@@ -15,9 +15,38 @@ import {
   decideShopperListRemovalReconciliation,
 } from "./decideShopperListRemovalReconciliation";
 
+import {
+  hasFirstAttemptNonDispatchEvidence,
+} from "./shopperMarketingNonDispatchEvidence";
+
+import {
+  retireStaleShopperMarketingOptIn,
+} from "./retireStaleShopperMarketingOptIn";
+
+import {
+  formatShopperMarketingObservation,
+} from "./formatShopperMarketingObservation";
+
+import type {
+  MarketingConvergenceInput,
+} from "./observeShopperMarketingConvergence";
+
+export function buildShopperMarketingReconciliationObservation(
+  input: MarketingConvergenceInput
+): {
+  status: "UNKNOWN";
+  error: string;
+} {
+  return {
+    status: "UNKNOWN",
+    error: formatShopperMarketingObservation(input),
+  };
+}
+
 type ReconciliationResult =
   | { status: "NOT_FOUND" }
   | { status: "NOT_ELIGIBLE" }
+  | { status: "RETIRED" }
   | { status: "UNRESOLVED"; reason: string }
   | { status: "TRANSITION_CONFLICT" };
 
@@ -43,6 +72,13 @@ export async function processShopperMarketingReconciliation(
         providerJobId: true,
         providerOperationType: true,
         submittedAt: true,
+        attemptCount: true,
+        claimToken: true,
+        claimedAt: true,
+        lastCheckedAt: true,
+        reconciledAt: true,
+        appliedAt: true,
+        lastError: true,
       },
     });
 
@@ -55,6 +91,31 @@ export async function processShopperMarketingReconciliation(
     operation.status !== "UNKNOWN"
   ) {
     return { status: "NOT_ELIGIBLE" };
+  }
+
+  // Membership alone cannot establish completion of an uncertain add.
+  // Preserve the reservation and prevent a later withdrawal racing it.
+  if (operation.providerOperationType === "ADD_TO_SHOPPER_LIST") {
+    return { status: "UNRESOLVED", reason: "SHOPPER_LIST_ADDITION_OUTCOME_UNCERTAIN" };
+  }
+
+  // Only the existing transaction-protected retirement service
+  // may retire an undispatched opt-in. The initial snapshot is
+  // merely a candidate check, not authority to update the row.
+  if (hasFirstAttemptNonDispatchEvidence(operation)) {
+    const retirement =
+      await retireStaleShopperMarketingOptIn(db, operation.id);
+
+    if (retirement.status === "RETIRED") {
+      return { status: "RETIRED" };
+    }
+
+    // Current consent, concurrent changes and unverified
+    // ownership must not erase non-dispatch evidence.
+    return {
+      status: "UNRESOLVED",
+      reason: "NON_DISPATCH_REVIEW_REQUIRED",
+    };
   }
 
   const shopper = await db.shopper.findUnique({
@@ -108,6 +169,7 @@ export async function processShopperMarketingReconciliation(
       return keepHistoricalUnresolved("HISTORICAL_PROVIDER_OPERATION_UNCLASSIFIED");
     }
     const email = { equals: operationEmail, mode: "insensitive" as const };
+    let historicalAddedProfile: string | null = null;
     try {
       const [prior, pairedReset, otherOwners, otherHistory, newerHistory, newsletters, waitlists] =
         await Promise.all([
@@ -115,7 +177,7 @@ export async function processShopperMarketingReconciliation(
             where: { shopperId: operation.shopperId, email,
               consentVersion: { lt: operation.consentVersion } },
             select: { providerJobId: true, consentVersion: true, reason: true,
-              desiredConsent: true, status: true, providerOperationType: true, appliedAt: true },
+              desiredConsent: true, status: true, providerOperationType: true, appliedAt: true, providerProfileId: true, providerListId: true },
             orderBy: [{ consentVersion: "desc" }, { createdAt: "desc" }],
           }),
           db.shopperMarketingConsentSync.count({ where: {
@@ -131,12 +193,21 @@ export async function processShopperMarketingReconciliation(
           db.newsletterSubscriber.count({ where: { email } }),
           db.waitlistSubscriber.count({ where: { email } }),
         ]);
-      if (!prior?.providerJobId?.trim() || prior.reason !== "ACCOUNT_OPT_IN" ||
+      const bulkOwned = prior?.reason === "ACCOUNT_OPT_IN" &&
+        prior.providerOperationType === "SUBSCRIBE" && Boolean(prior.providerJobId?.trim());
+      const listOwned = prior?.providerOperationType === "ADD_TO_SHOPPER_LIST" &&
+        (prior.reason === "REGISTRATION" || prior.reason === "ACCOUNT_OPT_IN") &&
+        prior.providerJobId === null &&
+        Boolean(prior.providerProfileId?.trim()) &&
+        Boolean(prior.providerListId?.trim()) &&
+        prior.providerListId === process.env.KLAVIYO_SHOPPER_LIST_ID?.trim() &&
+        operation.providerOperationType === "REMOVE_FROM_SHOPPER_LIST";
+      if (!prior || (!bulkOwned && !listOwned) ||
           prior.desiredConsent !== true || prior.status !== "APPLIED" ||
-          prior.providerOperationType !== "SUBSCRIBE" || !prior.appliedAt ||
-          prior.consentVersion < 1 || pairedReset !== 1) {
+          !prior.appliedAt || prior.consentVersion < 1 || pairedReset !== 1) {
         return keepHistoricalUnresolved("HISTORICAL_OWNERSHIP_UNVERIFIED");
       }
+      if (listOwned) historicalAddedProfile = prior.providerProfileId;
       if (otherOwners !== 0 || otherHistory !== 0 || newerHistory !== 0) {
         return keepHistoricalUnresolved("HISTORICAL_IDENTITY_CONFLICT");
       }
@@ -153,7 +224,8 @@ export async function processShopperMarketingReconciliation(
       let membership: "MEMBER" | "NOT_MEMBER" | "UNKNOWN" = "UNKNOWN";
       try {
         const profile = await readShopperMarketingConsentFromKlaviyo(operationEmail);
-        if (profile.profileId && profile.state !== "UNKNOWN") {
+        if (profile.profileId && profile.state !== "UNKNOWN" &&
+            (!historicalAddedProfile || profile.profileId === historicalAddedProfile)) {
           membership = await readShopperListMembershipFromKlaviyo(profile.profileId);
         }
       } catch {
@@ -259,10 +331,12 @@ export async function processShopperMarketingReconciliation(
   let providerConsent;
 
   try {
-    providerConsent =
-      await readShopperMarketingConsentFromKlaviyo(
-        historical ? operationEmail : operation.email
-      );
+    providerConsent = historical
+      ? await readShopperMarketingConsentFromKlaviyo(operationEmail)
+      : await readShopperMarketingConsentFromKlaviyo(
+          operation.email,
+          { includeProfileEvidence: true }
+        );
   } catch {
     const transition =
       await transitionShopperMarketingReconciliation(
@@ -284,9 +358,29 @@ export async function processShopperMarketingReconciliation(
 
   // Membership supports subscription verification but cannot prove
   // completion of a specific Klaviyo bulk subscription job.
-  if (operation.desiredConsent && providerConsent.state === "SUBSCRIBED") {
-    let membership: "MEMBER" | "NOT_MEMBER" | "UNKNOWN";
+  let membership: "MEMBER" | "NOT_MEMBER" | "UNKNOWN" = "UNKNOWN";
 
+  const observationReason = (): string | null => {
+    if (
+      historical ||
+      (
+        operation.providerOperationType !== "SUBSCRIBE" &&
+        operation.providerOperationType !== "UNSUBSCRIBE"
+      )
+    ) {
+      return null;
+    }
+
+    return buildShopperMarketingReconciliationObservation({
+      operation,
+      shopper,
+      provider: providerConsent,
+      shopperListMembership: membership,
+      observedAt: new Date(),
+    }).error;
+  };
+
+  if (operation.desiredConsent && providerConsent.state === "SUBSCRIBED") {
     try {
       membership = providerConsent.profileId
         ? await readShopperListMembershipFromKlaviyo(providerConsent.profileId)
@@ -306,7 +400,7 @@ export async function processShopperMarketingReconciliation(
         operationId,
         {
           decision: "UNKNOWN",
-          reason,
+          reason: observationReason() ?? reason,
         }
       );
 
@@ -355,15 +449,17 @@ export async function processShopperMarketingReconciliation(
       operation.id,
       {
         decision: "UNKNOWN",
-        reason: missingProviderJobId
-          ? "MISSING_PROVIDER_JOB_ID"
-          : !consentMatches
-          ? "Provider consent does not establish successful job completion."
-          : timestampMissingOrInvalid
-            ? "Provider or submission timestamp missing or invalid."
-            : timestampPredatesSubmission
-              ? "Provider consent predates this submission."
-              : "Provider consent matches, but job completion is unverified.",
+        reason: observationReason() ?? (
+          missingProviderJobId
+            ? "MISSING_PROVIDER_JOB_ID"
+            : !consentMatches
+              ? "Provider consent does not establish successful job completion."
+              : timestampMissingOrInvalid
+                ? "Provider or submission timestamp missing or invalid."
+                : timestampPredatesSubmission
+                  ? "Provider consent predates this submission."
+                  : "Provider consent matches, but job completion is unverified."
+        ),
       }
     );
 

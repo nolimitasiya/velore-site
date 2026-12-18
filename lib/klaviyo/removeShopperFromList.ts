@@ -49,9 +49,12 @@ export async function removeShopperFromKlaviyoList(
       ],
     }),
     cache: "no-store",
+    redirect: "error",
   });
 
-  if (!response.ok) {
+  // Only the documented HTTP 204 response confirms removal success.
+  // An asynchronous or unexpected response requires reconciliation.
+  if (response.status !== 204) {
     throw new Error(
       `Klaviyo shopper-list removal failed (${response.status})`
     );

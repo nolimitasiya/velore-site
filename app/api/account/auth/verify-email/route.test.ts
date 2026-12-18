@@ -100,6 +100,8 @@ describe("shopper email verification route baseline", () => {
     });
 
     mocks.findMarketingShopper.mockResolvedValue({
+      email: shopper.email,
+      marketingConsentVersion: 3,
       marketingConsent: false,
       marketingConsentAt: null,
       dateOfBirth: new Date("2000-01-01T00:00:00.000Z"),
@@ -136,6 +138,11 @@ describe("shopper email verification route baseline", () => {
           findUnique: mocks.findMarketingShopper,
         },
         waitlistInvitation: { findFirst: vi.fn().mockResolvedValue(null) },
+        shopperMarketingConsentSync: {
+          create: vi.fn().mockResolvedValue({
+            id: "00000000-0000-4000-8000-000000000004",
+          }),
+        },
         shopperMarketingEvent: {
           create: mocks.createMarketingEvent,
         },
@@ -301,6 +308,8 @@ describe("shopper email verification route baseline", () => {
 
   it("creates one marketing event for an eligible adult", async () => {
     mocks.findMarketingShopper.mockResolvedValue({
+      email: shopper.email,
+      marketingConsentVersion: 3,
       marketingConsent: true,
       marketingConsentAt: new Date("2026-11-11T12:00:00.000Z"),
       dateOfBirth: new Date("2000-01-01T00:00:00.000Z"),
@@ -321,15 +330,60 @@ describe("shopper email verification route baseline", () => {
       data: {
         shopperId: shopper.id,
         eventType: "SHOPPER_EMAIL_VERIFIED",
+        createdAt: FIXED_NOW,
         eventKey: `SHOPPER_EMAIL_VERIFIED:${shopper.id}`,
+        email: shopper.email.trim().toLowerCase(),
+        consentVersion: 3,
       },
     });
 
     expect(mocks.processWelcome).toHaveBeenCalledWith(shopper.id);
   });
 
+  it.each([undefined, null, 0, -1, 1.5, NaN])(
+    "does not create a marketing event with invalid consent generation %s",
+    async (marketingConsentVersion) => {
+      mocks.findMarketingShopper.mockResolvedValue({
+        email: shopper.email,
+        marketingConsentVersion,
+        marketingConsent: true,
+        marketingConsentAt: new Date("2026-11-11T12:00:00.000Z"),
+        dateOfBirth: new Date("2000-01-01T00:00:00.000Z"),
+      });
+
+      const response = await POST(makeRequest());
+
+      expect(response.status).toBe(200);
+      expect(mocks.findMarketingShopper).toHaveBeenCalledTimes(1);
+      expect(mocks.createMarketingEvent).not.toHaveBeenCalled();
+      expect(mocks.processWelcome).toHaveBeenCalledWith(shopper.id);
+    }
+  );
+
+  it.each([undefined, null, "", "   "])(
+    "does not create a marketing event without verified identity %s",
+    async (email) => {
+      mocks.findMarketingShopper.mockResolvedValue({
+        email,
+        marketingConsentVersion: 3,
+        marketingConsent: true,
+        marketingConsentAt: new Date("2026-11-11T12:00:00.000Z"),
+        dateOfBirth: new Date("2000-01-01T00:00:00.000Z"),
+      });
+
+      const response = await POST(makeRequest());
+
+      expect(response.status).toBe(200);
+      expect(mocks.findMarketingShopper).toHaveBeenCalledTimes(1);
+      expect(mocks.createMarketingEvent).not.toHaveBeenCalled();
+      expect(mocks.processWelcome).toHaveBeenCalledWith(shopper.id);
+    }
+  );
+
   it("does not create a marketing event for an under-18 shopper", async () => {
     mocks.findMarketingShopper.mockResolvedValue({
+      email: shopper.email,
+      marketingConsentVersion: 3,
       marketingConsent: true,
       marketingConsentAt: new Date("2026-11-11T12:00:00.000Z"),
       dateOfBirth: new Date("2010-01-01T00:00:00.000Z"),
@@ -344,6 +398,8 @@ describe("shopper email verification route baseline", () => {
 
   it("does not create a marketing event without consent", async () => {
     mocks.findMarketingShopper.mockResolvedValue({
+      email: shopper.email,
+      marketingConsentVersion: 3,
       marketingConsent: false,
       marketingConsentAt: null,
       dateOfBirth: new Date("2000-01-01T00:00:00.000Z"),
@@ -358,6 +414,8 @@ describe("shopper email verification route baseline", () => {
 
   it("does not create a marketing event after consent withdrawal", async () => {
     mocks.findMarketingShopper.mockResolvedValue({
+      email: shopper.email,
+      marketingConsentVersion: 3,
       marketingConsent: false,
       marketingConsentAt: new Date("2026-11-11T12:00:00.000Z"),
       dateOfBirth: new Date("2000-01-01T00:00:00.000Z"),
@@ -372,6 +430,8 @@ describe("shopper email verification route baseline", () => {
 
   it("does not create a marketing event without date of birth", async () => {
     mocks.findMarketingShopper.mockResolvedValue({
+      email: shopper.email,
+      marketingConsentVersion: 3,
       marketingConsent: true,
       marketingConsentAt: new Date("2026-11-11T12:00:00.000Z"),
       dateOfBirth: null,
@@ -407,6 +467,8 @@ describe("shopper email verification route baseline", () => {
     mocks.verifyCode.mockReturnValue(false);
 
     mocks.findMarketingShopper.mockResolvedValue({
+      email: shopper.email,
+      marketingConsentVersion: 3,
       marketingConsent: true,
       marketingConsentAt: new Date("2026-11-11T12:00:00.000Z"),
       dateOfBirth: new Date("2000-01-01T00:00:00.000Z"),
@@ -421,6 +483,8 @@ describe("shopper email verification route baseline", () => {
 
   it("propagates marketing event creation failure from the verification transaction", async () => {
     mocks.findMarketingShopper.mockResolvedValue({
+      email: shopper.email,
+      marketingConsentVersion: 3,
       marketingConsent: true,
       marketingConsentAt: new Date("2026-11-11T12:00:00.000Z"),
       dateOfBirth: new Date("2000-01-01T00:00:00.000Z"),

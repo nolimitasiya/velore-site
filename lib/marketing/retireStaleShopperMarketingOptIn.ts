@@ -2,19 +2,16 @@ import "server-only";
 
 import type { PrismaClient } from "@prisma/client";
 
+import {
+  hasFirstAttemptNonDispatchEvidence,
+} from "./shopperMarketingNonDispatchEvidence";
+
 type RetirementDatabase = Pick<PrismaClient, "$transaction">;
 
 // Only exact errors emitted by known pre-mutation worker branches qualify.
 // Missing provider metadata, an expired claim or an old consent version alone
 // never proves that an asynchronous provider request was not dispatched.
-const NON_DISPATCH_ERRORS = new Set([
-  "Manual review required: UNVERIFIED_EMAIL",
-  "Manual review required: SHARED_EMAIL_REVIEW",
-  "Provider ordering blocked: SHOPPER_OPERATION_UNRESOLVED",
-  "Provider ordering blocked: EMAIL_OPERATION_UNRESOLVED",
-  "Final validation blocked: UNVERIFIED_EMAIL",
-  "Final validation blocked: SHARED_EMAIL_REVIEW",
-]);
+
 
 type RetirementResult =
   | { status: "RETIRED" }
@@ -69,20 +66,7 @@ export async function retireStaleShopperMarketingOptIn(
 
     if (
       !operation ||
-      operation.status !== "UNKNOWN" ||
-      operation.reason !== "ACCOUNT_OPT_IN" ||
-      operation.desiredConsent !== true ||
-      operation.claimToken !== null ||
-      operation.claimedAt !== null ||
-      operation.providerOperationType !== "SUBSCRIBE" ||
-      operation.attemptCount !== 1 ||
-      operation.providerJobId !== null ||
-      operation.submittedAt !== null ||
-      operation.lastCheckedAt !== null ||
-      operation.reconciledAt !== null ||
-      operation.appliedAt !== null ||
-      !operation.lastError ||
-      !NON_DISPATCH_ERRORS.has(operation.lastError) ||
+      !hasFirstAttemptNonDispatchEvidence(operation) ||
       !Number.isSafeInteger(operation.consentVersion) ||
       operation.consentVersion < 1
     ) {
@@ -129,7 +113,7 @@ export async function retireStaleShopperMarketingOptIn(
         where: {
           id: operation.id,
           status: "UNKNOWN",
-          reason: "ACCOUNT_OPT_IN",
+          reason: operation.reason,
           desiredConsent: true,
           consentVersion: operation.consentVersion,
           claimToken: null,

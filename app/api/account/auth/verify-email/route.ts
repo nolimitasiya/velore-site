@@ -9,6 +9,7 @@ import {
 } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { createShopperMarketingConsentSync } from "@/lib/marketing/createShopperMarketingConsentSync";
 import { redeemWaitlistInvitation } from "@/lib/waitlist/redeemInvitation";
 import {
   isShopperMarketingEligible,
@@ -285,23 +286,44 @@ export async function POST(req: NextRequest) {
             select: {
               marketingConsent: true,
               marketingConsentAt: true,
+              marketingConsentVersion: true,
+              email: true,
               dateOfBirth: true,
             },
           });
 
         if (
           marketingShopper &&
+          typeof marketingShopper.email === "string" &&
+          marketingShopper.email.trim().length > 0 &&
+          Number.isSafeInteger(
+            marketingShopper.marketingConsentVersion
+          ) &&
+          marketingShopper.marketingConsentVersion > 0 &&
           isShopperMarketingEligible(
             marketingShopper,
             now
           )
         ) {
+          await createShopperMarketingConsentSync({
+            tx,
+            shopperId: shopper.id,
+            email: marketingShopper.email,
+            consentVersion: marketingShopper.marketingConsentVersion,
+            desiredConsent: true,
+            reason: "REGISTRATION",
+          });
+
           await tx.shopperMarketingEvent.create({
             data: {
               shopperId: shopper.id,
               eventType: "SHOPPER_EMAIL_VERIFIED",
+              createdAt: now,
               eventKey:
                 `SHOPPER_EMAIL_VERIFIED:${shopper.id}`,
+              email: marketingShopper.email.trim().toLowerCase(),
+              consentVersion:
+                marketingShopper.marketingConsentVersion,
             },
           });
         }

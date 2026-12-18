@@ -342,6 +342,9 @@ if (!passwordValidation.ok) {
           marketingConsentAt:
             marketingConsent ? new Date() : null,
 
+          marketingConsentVersion:
+            marketingConsent ? 1 : 0,
+
           marketingConsentSource:
             marketingConsent ? "REGISTRATION" : null,
 
