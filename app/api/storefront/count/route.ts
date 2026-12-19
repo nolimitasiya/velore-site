@@ -4,7 +4,10 @@ import { Badge, Region, ProductType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import { parseStorefrontFilters, type RawSearchParams } from "@/lib/storefront/parseFilters";
-import { buildStorefrontWhere } from "@/lib/storefront/buildStorefrontWhere";
+import {
+  buildStorefrontWhere,
+  BRAND_STOREFRONT_PRODUCT_LIMIT,
+} from "@/lib/storefront/buildStorefrontWhere";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -69,6 +72,7 @@ function searchParamsToRaw(sp: URLSearchParams): RawSearchParams {
     brand: sp.getAll("brand"),
     country: sp.getAll("country"),
     type: sp.getAll("type"),
+    occasion: sp.getAll("occasion"),
     style: sp.getAll("style"),
     color: sp.getAll("color"),
     size: sp.getAll("size"),
@@ -101,7 +105,19 @@ export async function GET(req: NextRequest) {
 
     let where;
 
-    if (pathname.startsWith("/categories/clothing")) {
+    // Scope individual brand pages without changing static brand routes.
+    const brandPath = /^\/brands\/([^/]+)\/?$/.exec(pathname);
+    const brandSlug =
+      brandPath && !["apply", "emerging"].includes(brandPath[1])
+        ? brandPath[1]
+        : null;
+
+    if (brandSlug) {
+      where = buildStorefrontWhere({
+        filters,
+        brandSlug,
+      });
+    } else if (pathname.startsWith("/categories/clothing")) {
       const clothingCats = await prisma.category.findMany({
         where: { slug: { in: CLOTHING_CATEGORY_SLUGS } },
         select: { id: true },
@@ -203,7 +219,12 @@ export async function GET(req: NextRequest) {
 
     const count = await prisma.product.count({ where });
 
-    return NextResponse.json({ ok: true, count });
+    return NextResponse.json({
+      ok: true,
+      count: brandSlug
+        ? Math.min(count, BRAND_STOREFRONT_PRODUCT_LIMIT)
+        : count,
+    });
   } catch (e: any) {
     return NextResponse.json(
       { ok: false, error: e?.message ?? "Failed to count items" },

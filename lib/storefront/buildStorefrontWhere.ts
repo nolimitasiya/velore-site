@@ -7,11 +7,14 @@ import {
 } from "@prisma/client";
 import type { StorefrontFilters } from "@/lib/storefront/parseFilters";
 
+export const BRAND_STOREFRONT_PRODUCT_LIMIT = 48;
+
 type BuildStorefrontWhereArgs = {
   filters: StorefrontFilters;
   categoryIds?: string[];
   region?: Region;
   occasionSlug?: string;
+  brandSlug?: string;
 };
 
 export function buildStorefrontWhere({
@@ -19,6 +22,7 @@ export function buildStorefrontWhere({
   categoryIds = [],
   region,
   occasionSlug,
+  brandSlug,
 }: BuildStorefrontWhereArgs): Prisma.ProductWhereInput {
   const {
     brands,
@@ -35,14 +39,22 @@ export function buildStorefrontWhere({
   } = filters;
 
   const brandWhere =
-    region || brands.length || countries.length
+    region || brandSlug || brands.length || countries.length
       ? {
           brand: {
             is: {
               accountStatus: BrandAccountStatus.ACTIVE,
               affiliateStatus: AffiliateStatus.ACTIVE,
               ...(region ? { baseRegion: region } : {}),
-              ...(brands.length ? { slug: { in: brands } } : {}),
+              ...(brandSlug
+                ? {
+                    slug: brands.length
+                      ? { equals: brandSlug, in: brands }
+                      : brandSlug,
+                  }
+                : brands.length
+                  ? { slug: { in: brands } }
+                  : {}),
               ...(countries.length
                 ? { baseCountryCode: { in: countries } }
                 : {}),

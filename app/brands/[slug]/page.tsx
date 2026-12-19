@@ -7,6 +7,11 @@ import { resolveLaunchAccess } from "@/lib/launch/resolveLaunchAccess";
 import SiteShell from "@/components/SiteShell";
 import { ProductRow, type StorefrontProduct } from "@/components/ProductRow";
 import StorefrontFilters from "@/components/StorefrontFilters";
+import { parseStorefrontFilters } from "@/lib/storefront/parseFilters";
+import {
+  buildStorefrontWhere,
+  BRAND_STOREFRONT_PRODUCT_LIMIT,
+} from "@/lib/storefront/buildStorefrontWhere";
 import { Prisma, BrandAccountStatus, AffiliateStatus } from "@prisma/client";
 import { buildTrackedOutboundUrl } from "@/lib/affiliate/tracking";
 
@@ -19,23 +24,6 @@ import BrandViewTracker from "@/components/analytics/BrandViewTracker";
 
 function regionLabel(value: string | null) {
   return value ? value.replaceAll("_", " ") : null;
-}
-
-function allParams(
-  searchParams: Record<string, string | string[] | undefined>,
-  key: string
-) {
-  const raw = searchParams[key];
-  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-
-  return Array.from(
-    new Set(
-      list
-        .flatMap((v) => String(v).split(","))
-        .map((v) => v.trim())
-        .filter(Boolean)
-    )
-  );
 }
 
 function firstParam(
@@ -97,17 +85,8 @@ const discoveryContext =
   null;
   
 
-  const types = allParams(sp, "type").map((v) => v.toUpperCase());
-  const styles = allParams(sp, "style").map((v) => v.toLowerCase());
-  const colors = allParams(sp, "color").map((v) => v.toLowerCase());
-  const sizes = allParams(sp, "size").map((v) => v.toLowerCase());
-
-  const sort = firstParam(sp, "sort") || "new";
-  const min = firstParam(sp, "min");
-  const max = firstParam(sp, "max");
-  const sale = ["1", "true", "yes", "on"].includes(
-    firstParam(sp, "sale").toLowerCase()
-  );
+  const filters = parseStorefrontFilters(sp);
+  const { sort } = filters;
 
   const brand = await prisma.brand.findUnique({
     where: { slug },
@@ -151,68 +130,10 @@ const discoveryContext =
   }
 
  
-  const where: Prisma.ProductWhereInput = {
-    brandId: brand.id,
-    status: "APPROVED",
-    isActive: true,
-    publishedAt: { not: null },
-    brand: {
-      is: {
-        accountStatus: BrandAccountStatus.ACTIVE,
-        affiliateStatus: AffiliateStatus.ACTIVE,
-      },
-    },
-  };
-
-  if (types.length) {
-    where.productType = { in: types as any };
-  }
-
-  if (styles.length) {
-    where.productStyles = {
-      some: {
-        style: {
-          slug: { in: styles },
-        },
-      },
-    };
-  }
-
-  if (colors.length) {
-    where.productColours = {
-      some: {
-        colour: {
-          slug: { in: colors },
-        },
-      },
-    };
-  }
-
-  if (sizes.length) {
-    where.productSizes = {
-      some: {
-        size: {
-          slug: { in: sizes },
-        },
-      },
-    };
-  }
-
-  if (min || max) {
-    where.price = {};
-    if (min && !Number.isNaN(Number(min))) {
-      where.price.gte = new Prisma.Decimal(min);
-    }
-    if (max && !Number.isNaN(Number(max))) {
-      where.price.lte = new Prisma.Decimal(max);
-    }
-  }
-
-  if (sale) {
-    where.badges = {
-      has: "sale",
-    };
-  }
+  const where = buildStorefrontWhere({
+    filters,
+    brandSlug: brand.slug,
+  });
 
   const orderBy: Prisma.ProductOrderByWithRelationInput =
     sort === "price_asc"
@@ -224,7 +145,7 @@ const discoveryContext =
   const productsDb = await prisma.product.findMany({
     where,
     orderBy,
-    take: 48,
+    take: BRAND_STOREFRONT_PRODUCT_LIMIT,
     select: {
       id: true,
       slug: true,

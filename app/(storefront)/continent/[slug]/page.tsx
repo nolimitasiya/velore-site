@@ -64,7 +64,9 @@ export default async function ContinentPage({
     filters.sizes.length > 0 ||
     filters.min != null ||
     filters.max != null ||
-    filters.saleOn;
+    filters.saleOn ||
+    filters.polyesterFree ||
+    filters.occasions.length > 0;
 
   const shouldUseBalancedPageOne = !hasActiveFilters && sort === "new";
 
